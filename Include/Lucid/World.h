@@ -1,0 +1,88 @@
+#pragma once
+#include "DreamSTL/UniquePtr.h"
+
+#include "Mass.h"
+#include "Types.h"
+
+namespace Lucid
+{
+	enum class BodyType : UInt8
+	{
+		Static,         // 움직이지 않는다
+		Kinematic,      // 정해 준 속도로만 움직인다. 힘과 중력을 받지 않는다
+		Dynamic,        // 힘과 중력을 받는다
+	};
+
+	struct BodyDesc
+	{
+		BodyType type = BodyType::Dynamic;
+		Vector3 position;                       // 바디 원점, 월드 좌표
+		Quaternion orientation;
+		Vector3 linearVelocity;                 // 질량중심의 속도, m/s
+		Vector3 angularVelocity;                // 월드 좌표, rad/s
+		Float32 linearDamping = 0.0f;           // 1초에 줄어드는 정도. 0이면 줄지 않는다
+		Float32 angularDamping = 0.05f;
+		Float32 gravityScale = 1.0f;
+		bool enableGyroscopic = false;          // 길쭉하거나 납작한 물체가 돌다가 뒤집히는 움직임까지 계산한다
+		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다. 엔진이 엔티티 번호 등을 넣는다
+	};
+
+	struct WorldDesc
+	{
+		Vector3 gravity = Vector3(0.0f, -9.81f, 0.0f);
+	};
+
+	// 강체를 가지고 있고, 정해진 시간만큼 한 번에 움직인다
+	//
+	// 단위는 미터, 킬로그램, 초. 위쪽은 +Y
+	// 같은 순서로 같은 함수를 부르면 같은 결과가 나온다
+	// BodyId를 받는 함수는 IsValid와 DestroyBody를 빼고 살아 있는 바디만 받는다
+	class World
+	{
+	public:
+		explicit World(const WorldDesc& _desc = {});
+		~World();
+
+		World(const World&) = delete;
+		World& operator=(const World&) = delete;
+
+		// 새 Dynamic 바디는 1kg이고 돌지 않는다. SetMassData로 바꾼다
+		[[nodiscard]] BodyId CreateBody(const BodyDesc& _desc);
+		bool DestroyBody(BodyId _id);           // 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
+		[[nodiscard]] bool IsValid(BodyId _id) const;
+		[[nodiscard]] UInt32 GetBodyCount() const;
+
+		// _deltaTime은 매번 같은 값이어야 한다. 프레임 시간을 그대로 넣지 말 것
+		void Step(Float32 _deltaTime);
+
+		// 바디 원점과 방향은 그대로 두고 질량만 바꾼다. Dynamic이 아니면 질량중심만 쓰인다
+		void SetMassData(BodyId _id, const MassData& _massData);
+		[[nodiscard]] const MassData& GetMassData(BodyId _id) const;
+
+		void SetTransform(BodyId _id, const Vector3& _position, const Quaternion& _orientation);
+		[[nodiscard]] Vector3 GetPosition(BodyId _id) const;            // 바디 원점
+		[[nodiscard]] Vector3 GetCenterOfMass(BodyId _id) const;        // 월드 좌표
+		[[nodiscard]] Quaternion GetOrientation(BodyId _id) const;
+
+		// Static 바디의 속도는 늘 0이다. 정해도 무시한다
+		void SetLinearVelocity(BodyId _id, const Vector3& _velocity);
+		void SetAngularVelocity(BodyId _id, const Vector3& _velocity);
+		[[nodiscard]] Vector3 GetLinearVelocity(BodyId _id) const;
+		[[nodiscard]] Vector3 GetAngularVelocity(BodyId _id) const;
+
+		// 힘은 다음 Step 한 번에만 쓰이고, 충격량은 속도를 바로 바꾼다. 모두 월드 좌표이고 Dynamic만 받는다
+		void ApplyForce(BodyId _id, const Vector3& _force);                                     // 질량중심에
+		void ApplyForceAt(BodyId _id, const Vector3& _force, const Vector3& _worldPoint);
+		void ApplyTorque(BodyId _id, const Vector3& _torque);
+		void ApplyImpulse(BodyId _id, const Vector3& _impulse);                                 // 질량중심에
+		void ApplyImpulseAt(BodyId _id, const Vector3& _impulse, const Vector3& _worldPoint);
+		void ApplyAngularImpulse(BodyId _id, const Vector3& _impulse);
+
+		[[nodiscard]] BodyType GetBodyType(BodyId _id) const;
+		[[nodiscard]] UInt64 GetUserData(BodyId _id) const;
+
+	private:
+		struct State;
+		DreamSTL::UniquePtr<State> state;
+	};
+}
