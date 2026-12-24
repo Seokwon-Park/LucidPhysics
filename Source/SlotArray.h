@@ -64,15 +64,15 @@ namespace Lucid
 
 		[[nodiscard]] UInt32 GetCount() const { return count; }
 
-		// 자리 순서대로 부른다. 도는 중에 추가하거나 지우지 말 것
+		// 자리 순서대로 _function(번호, 값)을 부른다. 도는 중에 추가하거나 지우지 말 것
 		template<typename Function>
 		void ForEach(Function&& _function)
 		{
-			for (Slot& slot : slots)
+			for (UInt32 i = 0; i < slots.Size(); ++i)
 			{
-				if (slot.isAlive)
+				if (slots[i].isAlive)
 				{
-					_function(slot.value);
+					_function(Id{ i, slots[i].generation }, slots[i].value);
 				}
 			}
 		}

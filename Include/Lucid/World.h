@@ -1,6 +1,8 @@
 #pragma once
+#include "DreamSTL/Array.h"
 #include "DreamSTL/UniquePtr.h"
 
+#include "Contact.h"
 #include "Mass.h"
 #include "Shape.h"
 #include "Types.h"
@@ -73,7 +75,13 @@ namespace Lucid
 		[[nodiscard]] UInt64 GetUserData(ShapeId _id) const;
 
 		// _deltaTime은 매번 같은 값이어야 한다. 프레임 시간을 그대로 넣지 말 것
+		// 지금은 접촉을 찾기만 하고 밀어내지는 않는다
 		void Step(Float32 _deltaTime);
+
+		// 지난 Step이 시작할 때의 자세에서 닿았거나 닿기 직전인 모양들
+		// 둘 다 Dynamic이 아니거나 같은 바디에 붙은 모양끼리는 찾지 않는다
+		// 구-구, 구-박스, 박스-박스만 찾는다. 캡슐과 다면체는 아직 아무것과도 닿지 않는다
+		[[nodiscard]] const DreamSTL::Array<Contact>& GetContacts() const;
 
 		// 모양에서 계산한 질량 대신 쓴다. 바디 원점과 방향은 그대로다. 모양을 붙이거나 떼면 다시 계산한 값으로 돌아간다
 		// Dynamic이 아니면 질량중심만 쓰인다

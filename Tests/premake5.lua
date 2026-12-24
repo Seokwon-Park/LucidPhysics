@@ -8,7 +8,7 @@ project "LucidPhysics.Tests"
 	objdir    "%{wks.location}/Build/Intermediate/%{cfg.buildcfg}/%{prj.name}"
 
 	files       { "Source/**.h", "Source/**.cpp" }
-	includedirs { "../Include" }
+	includedirs { "../Include", "../Source" }
 	externalincludedirs { LUCID_DAYDREAMMATH_DIR, path.join(LUCID_DREAMSTL_DIR, "Include") }
 	links       { "LucidPhysics" }
 

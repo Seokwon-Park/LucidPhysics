@@ -2,6 +2,7 @@
 
 #include "DreamSTL/Utility.h"
 
+#include "Collide.h"
 #include "RigidBody.h"
 #include "SlotArray.h"
 
@@ -14,6 +15,24 @@ namespace Lucid
 			ShapeDesc desc;
 			BodyId body;
 		};
+
+		// 접촉을 찾는 동안 쓰는 모양 하나의 월드 자세
+		struct PlacedShape
+		{
+			ShapeId id;
+			BodyId body;
+			bool isDynamic = false;
+			const Shape* shape = nullptr;
+			Pose pose;
+			AABB box;
+		};
+
+		bool IsCloserThan(const AABB& _a, const AABB& _b, Float32 _distance)
+		{
+			return _a.min.x <= _b.max.x + _distance && _b.min.x <= _a.max.x + _distance
+				&& _a.min.y <= _b.max.y + _distance && _b.min.y <= _a.max.y + _distance
+				&& _a.min.z <= _b.max.z + _distance && _b.min.z <= _a.max.z + _distance;
+		}
 	}
 
 	struct World::State
@@ -21,6 +40,64 @@ namespace Lucid
 		Vector3 gravity;
 		SlotArray<RigidBody, BodyId> bodies;
 		SlotArray<AttachedShape, ShapeId> shapes;
+		DreamSTL::Array<Contact> contacts;
+		DreamSTL::Array<PlacedShape> placedShapes;      // FindContacts 안에서만 쓴다. 매번 할당하지 않으려고 남겨 둔다
+
+		[[nodiscard]] Pose GetWorldPose(const AttachedShape& _shape)
+		{
+			const RigidBody& body = bodies.Get(_shape.body);
+			return Pose{ GetOrigin(body), body.orientation }.TransformPose(_shape.desc.localPose);
+		}
+
+		// 모든 쌍을 본다. 자리 순서대로 보므로 같은 상황이면 접촉의 순서도 같다
+		void FindContacts()
+		{
+			placedShapes.Clear();
+			shapes.ForEach([&](ShapeId _id, AttachedShape& _shape)
+			{
+				PlacedShape placed;
+				placed.id = _id;
+				placed.body = _shape.body;
+				placed.isDynamic = bodies.Get(_shape.body).type == BodyType::Dynamic;
+				placed.shape = &_shape.desc.shape;
+				placed.pose = GetWorldPose(_shape);
+				placed.box = ComputeAABB(*placed.shape, placed.pose);
+				placedShapes.Add(placed);
+			});
+
+			contacts.Clear();
+			for (UInt32 i = 0; i < placedShapes.Size(); ++i)
+			{
+				for (UInt32 j = i + 1; j < placedShapes.Size(); ++j)
+				{
+					const PlacedShape& a = placedShapes[i];
+					const PlacedShape& b = placedShapes[j];
+					if (a.body == b.body || !(a.isDynamic || b.isDynamic) || !IsCloserThan(a.box, b.box, ContactMargin))
+					{
+						continue;
+					}
+
+					const Manifold manifold = Collide(*a.shape, a.pose, *b.shape, b.pose);
+					if (manifold.pointCount > 0)
+					{
+						contacts.Add(Contact{ a.id, b.id, manifold });
+					}
+				}
+			}
+		}
+
+		// 바디의 모양 목록에서 빼는 것은 부르는 쪽이 한다
+		void DetachShape(ShapeId _id)
+		{
+			for (auto i = contacts.Size(); i > 0; --i)
+			{
+				if (contacts[i - 1].shapeA == _id || contacts[i - 1].shapeB == _id)
+				{
+					contacts.RemoveAt(i - 1);
+				}
+			}
+			shapes.Remove(_id);
+		}
 
 		void UpdateMass(RigidBody& _body)
 		{
@@ -76,7 +153,7 @@ namespace Lucid
 
 		for (const ShapeId shape : state->bodies.Get(_id).shapes)
 		{
-			state->shapes.Remove(shape);
+			state->DetachShape(shape);
 		}
 		return state->bodies.Remove(_id);
 	}
@@ -112,7 +189,7 @@ namespace Lucid
 
 		RigidBody& body = state->bodies.Get(state->shapes.Get(_id).body);
 		body.shapes.RemoveAt(body.shapes.Find(_id));
-		state->shapes.Remove(_id);
+		state->DetachShape(_id);
 		state->UpdateMass(body);
 		return true;
 	}
@@ -134,9 +211,7 @@ namespace Lucid
 
 	Pose World::GetPose(ShapeId _id) const
 	{
-		const AttachedShape& shape = state->shapes.Get(_id);
-		const RigidBody& body = state->bodies.Get(shape.body);
-		return Pose{ GetOrigin(body), body.orientation }.TransformPose(shape.desc.localPose);
+		return state->GetWorldPose(state->shapes.Get(_id));
 	}
 
 	AABB World::GetAABB(ShapeId _id) const
@@ -153,10 +228,17 @@ namespace Lucid
 	{
 		LUCID_ASSERT(_deltaTime > 0.0f);
 
+		state->FindContacts();
+
 		// 속도를 먼저 바꾸고 그 속도로 위치를 옮긴다. 순서를 바꾸면 에너지가 계속 늘어난다
 		// 접촉과 조인트는 두 반복 사이에서 속도를 고친다
-		state->bodies.ForEach([&](RigidBody& _body) { IntegrateVelocity(_body, state->gravity, _deltaTime); });
-		state->bodies.ForEach([&](RigidBody& _body) { IntegratePosition(_body, _deltaTime); });
+		state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegrateVelocity(_body, state->gravity, _deltaTime); });
+		state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegratePosition(_body, _deltaTime); });
+	}
+
+	const DreamSTL::Array<Contact>& World::GetContacts() const
+	{
+		return state->contacts;
 	}
 
 	void World::SetMassData(BodyId _id, const MassData& _massData)

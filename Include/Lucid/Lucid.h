@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Contact.h"
 #include "ConvexHull.h"
 #include "Core.h"
 #include "Mass.h"
