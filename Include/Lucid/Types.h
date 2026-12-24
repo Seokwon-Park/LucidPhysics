@@ -8,6 +8,7 @@ namespace Lucid
 	using Daydream::Float32;
 	using Daydream::Quaternion;
 	using Daydream::UInt8;
+	using Daydream::UInt16;
 	using Daydream::UInt32;
 	using Daydream::UInt64;
 	using Daydream::Vector3;
@@ -24,5 +25,16 @@ namespace Lucid
 		[[nodiscard]] constexpr bool IsNull() const noexcept { return generation == 0; }
 
 		[[nodiscard]] friend constexpr bool operator==(BodyId, BodyId) noexcept = default;
+	};
+
+	// 바디에 붙인 모양을 가리키는 번호. 규칙은 BodyId와 같다
+	struct ShapeId
+	{
+		UInt32 index = 0;
+		UInt32 generation = 0;
+
+		[[nodiscard]] constexpr bool IsNull() const noexcept { return generation == 0; }
+
+		[[nodiscard]] friend constexpr bool operator==(ShapeId, ShapeId) noexcept = default;
 	};
 }

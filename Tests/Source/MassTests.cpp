@@ -4,29 +4,46 @@
 using namespace Lucid;
 using namespace Lucid::Test;
 
-TEST(Mass, Sphere)
+// 박스를 서로 다른 크기로 둘로 자른 뒤 합치면 원래 박스가 된다. 기울어진 채로도 마찬가지다
+TEST(Mass, CombinedPiecesMatchWhole)
 {
-	const MassData mass = ComputeSphereMass(0.5f, 1000.0f);
-	CHECK(IsNear(mass.mass, 523.5988f, 0.01f));
-	CHECK(IsNear(mass.inertia, Matrix3::Diagonal(Vector3(52.35988f, 52.35988f, 52.35988f)), 0.001f));
+	const Pose pose{ Vector3(5.0f, -1.0f, 2.0f), TiltedRotation() };
+	const MassData whole = TransformMass(ComputeMass(Shape::MakeBox(Vector3(1.0f, 0.5f, 0.3f)), 10.0f), pose);
+
+	const Pose left = pose.TransformPose(Pose{ Vector3(-0.75f, 0.0f, 0.0f) });
+	const Pose right = pose.TransformPose(Pose{ Vector3(0.25f, 0.0f, 0.0f) });
+	const MassData combined = CombineMass(
+		TransformMass(ComputeMass(Shape::MakeBox(Vector3(0.25f, 0.5f, 0.3f)), 10.0f), left),
+		TransformMass(ComputeMass(Shape::MakeBox(Vector3(0.75f, 0.5f, 0.3f)), 10.0f), right));
+
+	CHECK(IsNear(combined.mass, whole.mass));
+	CHECK(IsNear(combined.localCenter, whole.localCenter));
+	CHECK(IsNear(combined.inertia, whole.inertia));
 }
 
-// 박스를 잘게 나눈 점들의 관성을 더해서 공식과 비교한다
-TEST(Mass, BoxMatchesSumOfPoints)
+// 모양을 돌려 붙인 것과 꼭짓점을 돌려 만든 것은 같다
+TEST(Mass, TransformMatchesMovedVertices)
 {
-	const Vector3 half(0.1f, 1.0f, 0.3f);
-	const MassData mass = ComputeBoxMass(half, 100.0f);
-	CHECK(IsNear(mass.mass, 24.0f, 0.001f));
+	const Pose pose{ Vector3(1.0f, 2.0f, 3.0f), TiltedRotation() };
+	const auto hull = MakeTetrahedron();
+	REQUIRE(hull != nullptr);
 
-	constexpr int Count = 40;
-	double x = 0.0, y = 0.0, z = 0.0;
-	for (int i = 0; i < Count; ++i)
-	{
-		const double t = (i + 0.5) / Count * 2.0 - 1.0;
-		x += t * half.x * t * half.x / Count;
-		y += t * half.y * t * half.y / Count;
-		z += t * half.z * t * half.z / Count;
-	}
-	const Vector3 expected = Vector3(y + z, x + z, x + y) * mass.mass;
-	CHECK(IsNear(mass.inertia, Matrix3::Diagonal(expected), 0.01f));
+	auto moved = hull->vertices;
+	for (Vector3& vertex : moved)
+		vertex = pose.TransformPoint(vertex);
+	const auto movedHull = BuildConvexHull(moved, { { 0, 2, 1 }, { 0, 1, 3 }, { 0, 3, 2 }, { 1, 2, 3 } });
+	REQUIRE(movedHull != nullptr);
+
+	const MassData expected = ComputeMass(Shape::MakeHull(movedHull), 10.0f);
+	const MassData result = TransformMass(ComputeMass(Shape::MakeHull(hull), 10.0f), pose);
+	CHECK(IsNear(result.mass, expected.mass));
+	CHECK(IsNear(result.localCenter, expected.localCenter));
+	CHECK(IsNear(result.inertia, expected.inertia));
+}
+
+TEST(Mass, CombineWithNothing)
+{
+	const MassData box = ComputeMass(Shape::MakeBox(Vector3(1.0f, 2.0f, 3.0f)), 1.0f);
+	CHECK(IsNear(CombineMass(MassData{}, box).inertia, box.inertia));
+	CHECK(CombineMass(MassData{}, MassData{}).mass == 0.0f);
 }

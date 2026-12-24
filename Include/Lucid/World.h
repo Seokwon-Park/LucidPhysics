@@ -2,6 +2,7 @@
 #include "DreamSTL/UniquePtr.h"
 
 #include "Mass.h"
+#include "Shape.h"
 #include "Types.h"
 
 namespace Lucid
@@ -27,6 +28,14 @@ namespace Lucid
 		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다. 엔진이 엔티티 번호 등을 넣는다
 	};
 
+	struct ShapeDesc
+	{
+		Shape shape;
+		Pose localPose;                         // 바디 원점 기준
+		Float32 density = 1000.0f;              // kg/m³. 0이면 바디의 질량에 더하지 않는다
+		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다
+	};
+
 	struct WorldDesc
 	{
 		Vector3 gravity = Vector3(0.0f, -9.81f, 0.0f);
@@ -36,7 +45,7 @@ namespace Lucid
 	//
 	// 단위는 미터, 킬로그램, 초. 위쪽은 +Y
 	// 같은 순서로 같은 함수를 부르면 같은 결과가 나온다
-	// BodyId를 받는 함수는 IsValid와 DestroyBody를 빼고 살아 있는 바디만 받는다
+	// 번호를 받는 함수는 IsValid, DestroyBody, RemoveShape를 빼고 살아 있는 것만 받는다
 	class World
 	{
 	public:
@@ -46,16 +55,28 @@ namespace Lucid
 		World(const World&) = delete;
 		World& operator=(const World&) = delete;
 
-		// 새 Dynamic 바디는 1kg이고 돌지 않는다. SetMassData로 바꾼다
+		// 모양이 없는 Dynamic 바디는 1kg이고 힘을 받아도 돌지 않는다
 		[[nodiscard]] BodyId CreateBody(const BodyDesc& _desc);
-		bool DestroyBody(BodyId _id);           // 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
+		bool DestroyBody(BodyId _id);           // 붙은 모양도 지운다. 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
 		[[nodiscard]] bool IsValid(BodyId _id) const;
 		[[nodiscard]] UInt32 GetBodyCount() const;
+
+		// 붙이거나 뗄 때마다 바디의 질량을 남은 모양들의 합으로 다시 계산한다
+		[[nodiscard]] ShapeId AddShape(BodyId _id, const ShapeDesc& _desc);
+		bool RemoveShape(ShapeId _id);          // 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
+		[[nodiscard]] bool IsValid(ShapeId _id) const;
+
+		[[nodiscard]] BodyId GetBody(ShapeId _id) const;
+		[[nodiscard]] const Shape& GetShape(ShapeId _id) const;         // 다음에 모양을 붙이거나 뗄 때까지만 유효하다
+		[[nodiscard]] Pose GetPose(ShapeId _id) const;                  // 월드 좌표
+		[[nodiscard]] AABB GetAABB(ShapeId _id) const;
+		[[nodiscard]] UInt64 GetUserData(ShapeId _id) const;
 
 		// _deltaTime은 매번 같은 값이어야 한다. 프레임 시간을 그대로 넣지 말 것
 		void Step(Float32 _deltaTime);
 
-		// 바디 원점과 방향은 그대로 두고 질량만 바꾼다. Dynamic이 아니면 질량중심만 쓰인다
+		// 모양에서 계산한 질량 대신 쓴다. 바디 원점과 방향은 그대로다. 모양을 붙이거나 떼면 다시 계산한 값으로 돌아간다
+		// Dynamic이 아니면 질량중심만 쓰인다
 		void SetMassData(BodyId _id, const MassData& _massData);
 		[[nodiscard]] const MassData& GetMassData(BodyId _id) const;
 

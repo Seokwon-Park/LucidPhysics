@@ -1,33 +1,40 @@
 #include "Lucid/World.h"
 
-#include "DreamSTL/Array.h"
+#include "DreamSTL/Utility.h"
 
 #include "RigidBody.h"
+#include "SlotArray.h"
 
 namespace Lucid
 {
+	namespace
+	{
+		struct AttachedShape
+		{
+			ShapeDesc desc;
+			BodyId body;
+		};
+	}
+
 	struct World::State
 	{
-		struct Slot
-		{
-			RigidBody body;
-			UInt32 generation = 1;      // 비어 있으면 다음에 쓸 세대
-			bool isAlive = false;
-		};
-
 		Vector3 gravity;
-		DreamSTL::Array<Slot> slots;
-		DreamSTL::Array<UInt32> freeIndices;
+		SlotArray<RigidBody, BodyId> bodies;
+		SlotArray<AttachedShape, ShapeId> shapes;
 
-		[[nodiscard]] bool IsValid(BodyId _id) const
+		void UpdateMass(RigidBody& _body)
 		{
-			return _id.index < slots.Size() && slots[_id.index].isAlive && slots[_id.index].generation == _id.generation;
-		}
-
-		[[nodiscard]] RigidBody& Get(BodyId _id)
-		{
-			LUCID_ASSERT(IsValid(_id));
-			return slots[_id.index].body;
+			MassData total;
+			for (const ShapeId id : _body.shapes)
+			{
+				const ShapeDesc& desc = shapes.Get(id).desc;
+				total = CombineMass(total, TransformMass(ComputeMass(desc.shape, desc.density), desc.localPose));
+			}
+			if (total.mass <= 0.0f)
+			{
+				total.mass = 1.0f;
+			}
+			SetMass(_body, total);
 		}
 	};
 
@@ -43,18 +50,6 @@ namespace Lucid
 	{
 		LUCID_ASSERT(_desc.linearDamping >= 0.0f && _desc.angularDamping >= 0.0f);
 
-		UInt32 index = 0;
-		if (!state->freeIndices.IsEmpty())
-		{
-			index = state->freeIndices.Last();
-			state->freeIndices.Pop();
-		}
-		else
-		{
-			index = static_cast<UInt32>(state->slots.Size());
-			state->slots.Emplace();
-		}
-
 		RigidBody body;
 		body.type = _desc.type;
 		body.enableGyroscopic = _desc.enableGyroscopic;
@@ -67,16 +62,9 @@ namespace Lucid
 			body.linearVelocity = _desc.linearVelocity;
 			body.angularVelocity = _desc.angularVelocity;
 		}
-
-		MassData massData;
-		massData.mass = 1.0f;
-		SetMass(body, massData);
+		state->UpdateMass(body);
 		SetPose(body, _desc.position, _desc.orientation);
-
-		State::Slot& slot = state->slots[index];
-		slot.body = body;
-		slot.isAlive = true;
-		return BodyId{ index, slot.generation };
+		return state->bodies.Add(DreamSTL::Move(body));
 	}
 
 	bool World::DestroyBody(BodyId _id)
@@ -86,29 +74,79 @@ namespace Lucid
 			return false;
 		}
 
-		State::Slot& slot = state->slots[_id.index];
-		slot.isAlive = false;
-		++slot.generation;
-		if (slot.generation != 0)       // 세대를 다 쓴 자리는 버린다. 0으로 돌아가면 옛 번호가 되살아난다
+		for (const ShapeId shape : state->bodies.Get(_id).shapes)
 		{
-			state->freeIndices.Add(_id.index);
+			state->shapes.Remove(shape);
 		}
-		return true;
+		return state->bodies.Remove(_id);
 	}
 
 	bool World::IsValid(BodyId _id) const
 	{
-		return state->IsValid(_id);
+		return state->bodies.IsValid(_id);
 	}
 
 	UInt32 World::GetBodyCount() const
 	{
-		UInt32 count = 0;
-		for (const State::Slot& slot : state->slots)
+		return state->bodies.GetCount();
+	}
+
+	ShapeId World::AddShape(BodyId _id, const ShapeDesc& _desc)
+	{
+		RigidBody& body = state->bodies.Get(_id);
+
+		AttachedShape shape{ _desc, _id };
+		shape.desc.localPose.orientation.Normalize();
+		const ShapeId id = state->shapes.Add(DreamSTL::Move(shape));
+		body.shapes.Add(id);
+		state->UpdateMass(body);
+		return id;
+	}
+
+	bool World::RemoveShape(ShapeId _id)
+	{
+		if (!IsValid(_id))
 		{
-			count += slot.isAlive ? 1 : 0;
+			return false;
 		}
-		return count;
+
+		RigidBody& body = state->bodies.Get(state->shapes.Get(_id).body);
+		body.shapes.RemoveAt(body.shapes.Find(_id));
+		state->shapes.Remove(_id);
+		state->UpdateMass(body);
+		return true;
+	}
+
+	bool World::IsValid(ShapeId _id) const
+	{
+		return state->shapes.IsValid(_id);
+	}
+
+	BodyId World::GetBody(ShapeId _id) const
+	{
+		return state->shapes.Get(_id).body;
+	}
+
+	const Shape& World::GetShape(ShapeId _id) const
+	{
+		return state->shapes.Get(_id).desc.shape;
+	}
+
+	Pose World::GetPose(ShapeId _id) const
+	{
+		const AttachedShape& shape = state->shapes.Get(_id);
+		const RigidBody& body = state->bodies.Get(shape.body);
+		return Pose{ GetOrigin(body), body.orientation }.TransformPose(shape.desc.localPose);
+	}
+
+	AABB World::GetAABB(ShapeId _id) const
+	{
+		return ComputeAABB(GetShape(_id), GetPose(_id));
+	}
+
+	UInt64 World::GetUserData(ShapeId _id) const
+	{
+		return state->shapes.Get(_id).desc.userData;
 	}
 
 	void World::Step(Float32 _deltaTime)
@@ -117,56 +155,43 @@ namespace Lucid
 
 		// 속도를 먼저 바꾸고 그 속도로 위치를 옮긴다. 순서를 바꾸면 에너지가 계속 늘어난다
 		// 접촉과 조인트는 두 반복 사이에서 속도를 고친다
-		for (State::Slot& slot : state->slots)
-		{
-			if (slot.isAlive)
-			{
-				IntegrateVelocity(slot.body, state->gravity, _deltaTime);
-			}
-		}
-
-		for (State::Slot& slot : state->slots)
-		{
-			if (slot.isAlive)
-			{
-				IntegratePosition(slot.body, _deltaTime);
-			}
-		}
+		state->bodies.ForEach([&](RigidBody& _body) { IntegrateVelocity(_body, state->gravity, _deltaTime); });
+		state->bodies.ForEach([&](RigidBody& _body) { IntegratePosition(_body, _deltaTime); });
 	}
 
 	void World::SetMassData(BodyId _id, const MassData& _massData)
 	{
-		SetMass(state->Get(_id), _massData);
+		SetMass(state->bodies.Get(_id), _massData);
 	}
 
 	const MassData& World::GetMassData(BodyId _id) const
 	{
-		return state->Get(_id).massData;
+		return state->bodies.Get(_id).massData;
 	}
 
 	void World::SetTransform(BodyId _id, const Vector3& _position, const Quaternion& _orientation)
 	{
-		SetPose(state->Get(_id), _position, _orientation);
+		SetPose(state->bodies.Get(_id), _position, _orientation);
 	}
 
 	Vector3 World::GetPosition(BodyId _id) const
 	{
-		return GetOrigin(state->Get(_id));
+		return GetOrigin(state->bodies.Get(_id));
 	}
 
 	Vector3 World::GetCenterOfMass(BodyId _id) const
 	{
-		return state->Get(_id).centerOfMass;
+		return state->bodies.Get(_id).centerOfMass;
 	}
 
 	Quaternion World::GetOrientation(BodyId _id) const
 	{
-		return state->Get(_id).orientation;
+		return state->bodies.Get(_id).orientation;
 	}
 
 	void World::SetLinearVelocity(BodyId _id, const Vector3& _velocity)
 	{
-		RigidBody& body = state->Get(_id);
+		RigidBody& body = state->bodies.Get(_id);
 		if (body.type != BodyType::Static)
 		{
 			body.linearVelocity = _velocity;
@@ -175,7 +200,7 @@ namespace Lucid
 
 	void World::SetAngularVelocity(BodyId _id, const Vector3& _velocity)
 	{
-		RigidBody& body = state->Get(_id);
+		RigidBody& body = state->bodies.Get(_id);
 		if (body.type != BodyType::Static)
 		{
 			body.angularVelocity = _velocity;
@@ -184,57 +209,57 @@ namespace Lucid
 
 	Vector3 World::GetLinearVelocity(BodyId _id) const
 	{
-		return state->Get(_id).linearVelocity;
+		return state->bodies.Get(_id).linearVelocity;
 	}
 
 	Vector3 World::GetAngularVelocity(BodyId _id) const
 	{
-		return state->Get(_id).angularVelocity;
+		return state->bodies.Get(_id).angularVelocity;
 	}
 
 	void World::ApplyForce(BodyId _id, const Vector3& _force)
 	{
-		state->Get(_id).force += _force;
+		state->bodies.Get(_id).force += _force;
 	}
 
 	void World::ApplyForceAt(BodyId _id, const Vector3& _force, const Vector3& _worldPoint)
 	{
-		RigidBody& body = state->Get(_id);
+		RigidBody& body = state->bodies.Get(_id);
 		body.force += _force;
 		body.torque += Vector3::Cross(_worldPoint - body.centerOfMass, _force);
 	}
 
 	void World::ApplyTorque(BodyId _id, const Vector3& _torque)
 	{
-		state->Get(_id).torque += _torque;
+		state->bodies.Get(_id).torque += _torque;
 	}
 
 	void World::ApplyImpulse(BodyId _id, const Vector3& _impulse)
 	{
-		RigidBody& body = state->Get(_id);
+		RigidBody& body = state->bodies.Get(_id);
 		body.linearVelocity += _impulse * body.inverseMass;
 	}
 
 	void World::ApplyImpulseAt(BodyId _id, const Vector3& _impulse, const Vector3& _worldPoint)
 	{
-		RigidBody& body = state->Get(_id);
+		RigidBody& body = state->bodies.Get(_id);
 		body.linearVelocity += _impulse * body.inverseMass;
 		body.angularVelocity += Vector3::Cross(_worldPoint - body.centerOfMass, _impulse) * body.inverseInertiaWorld;
 	}
 
 	void World::ApplyAngularImpulse(BodyId _id, const Vector3& _impulse)
 	{
-		RigidBody& body = state->Get(_id);
+		RigidBody& body = state->bodies.Get(_id);
 		body.angularVelocity += _impulse * body.inverseInertiaWorld;
 	}
 
 	BodyType World::GetBodyType(BodyId _id) const
 	{
-		return state->Get(_id).type;
+		return state->bodies.Get(_id).type;
 	}
 
 	UInt64 World::GetUserData(BodyId _id) const
 	{
-		return state->Get(_id).userData;
+		return state->bodies.Get(_id).userData;
 	}
 }

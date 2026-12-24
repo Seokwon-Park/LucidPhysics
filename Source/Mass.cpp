@@ -2,26 +2,42 @@
 
 namespace Lucid
 {
-	MassData ComputeSphereMass(Float32 _radius, Float32 _density)
+	namespace
 	{
-		LUCID_ASSERT(_radius > 0.0f && _density > 0.0f);
+		// 평행축 정리. 질량중심에서 _offset만큼 떨어진 점을 기준으로 돌릴 때 늘어나는 관성
+		Matrix3 GetOffsetInertia(Float32 _mass, const Vector3& _offset)
+		{
+			// -Skew(d)² == |d|² E - d dᵀ
+			const Matrix3 skew = Matrix3::Skew(_offset);
+			return skew * skew * -_mass;
+		}
+	}
+
+	MassData TransformMass(const MassData& _massData, const Pose& _pose)
+	{
+		const Matrix3 rotation = Matrix3::Rotation(_pose.orientation);
 
 		MassData result;
-		result.mass = 4.0f / 3.0f * Daydream::Math::PI * _radius * _radius * _radius * _density;
-		const Float32 inertia = 0.4f * result.mass * _radius * _radius;
-		result.inertia = Matrix3::Diagonal(Vector3(inertia, inertia, inertia));
+		result.mass = _massData.mass;
+		result.localCenter = _pose.TransformPoint(_massData.localCenter);
+		result.inertia = rotation.Transposed() * _massData.inertia * rotation;
 		return result;
 	}
 
-	MassData ComputeBoxMass(const Vector3& _halfExtents, Float32 _density)
+	MassData CombineMass(const MassData& _a, const MassData& _b)
 	{
-		LUCID_ASSERT(_halfExtents.x > 0.0f && _halfExtents.y > 0.0f && _halfExtents.z > 0.0f && _density > 0.0f);
+		const Float32 mass = _a.mass + _b.mass;
+		if (mass <= 0.0f)
+		{
+			return MassData{};
+		}
 
+		// 관성은 같은 점을 기준으로 할 때만 더할 수 있다. 둘 다 새 질량중심 기준으로 옮긴다
 		MassData result;
-		result.mass = 8.0f * _halfExtents.x * _halfExtents.y * _halfExtents.z * _density;
-		const Vector3 squared = _halfExtents * _halfExtents;
-		result.inertia = Matrix3::Diagonal(
-			Vector3(squared.y + squared.z, squared.x + squared.z, squared.x + squared.y) * (result.mass / 3.0f));
+		result.mass = mass;
+		result.localCenter = (_a.localCenter * _a.mass + _b.localCenter * _b.mass) / mass;
+		result.inertia = _a.inertia + GetOffsetInertia(_a.mass, _a.localCenter - result.localCenter)
+			+ _b.inertia + GetOffsetInertia(_b.mass, _b.localCenter - result.localCenter);
 		return result;
 	}
 }

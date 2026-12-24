@@ -1,5 +1,6 @@
 #pragma once
 #include "Matrix3.h"
+#include "Pose.h"
 
 namespace Lucid
 {
@@ -10,7 +11,9 @@ namespace Lucid
 		Matrix3 inertia;            // 질량중심 기준, 바디 좌표. 영행렬이면 힘을 받아도 돌지 않는다
 	};
 
-	// 원점에 놓인 모양의 질량. 밀도는 kg/m³
-	[[nodiscard]] MassData ComputeSphereMass(Float32 _radius, Float32 _density);
-	[[nodiscard]] MassData ComputeBoxMass(const Vector3& _halfExtents, Float32 _density);
+	// _pose에 놓인 모양의 질량을 바디 좌표로 바꾼다
+	[[nodiscard]] MassData TransformMass(const MassData& _massData, const Pose& _pose);
+
+	// 같은 좌표로 적은 두 질량을 하나로 합친다
+	[[nodiscard]] MassData CombineMass(const MassData& _a, const MassData& _b);
 }

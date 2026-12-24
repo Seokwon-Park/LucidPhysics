@@ -76,7 +76,7 @@ TEST(World, StaticNeverMoves)
 	desc.position = Vector3(1.0f, 2.0f, 3.0f);
 	desc.linearVelocity = Vector3(5.0f, 0.0f, 0.0f);
 	const BodyId body = world.CreateBody(desc);
-	world.SetMassData(body, ComputeBoxMass(Vector3(1.0f, 1.0f, 1.0f), 1000.0f));
+	world.SetMassData(body, ComputeMass(Shape::MakeBox(Vector3(1.0f, 1.0f, 1.0f)), 1000.0f));
 
 	world.SetLinearVelocity(body, Vector3(1.0f, 1.0f, 1.0f));
 	world.ApplyForce(body, Vector3(1e6f, 0.0f, 0.0f));
@@ -130,7 +130,7 @@ TEST(World, InertiaFollowsOrientation)
 	BodyDesc desc;
 	desc.orientation = TiltedRotation();
 	const BodyId body = world.CreateBody(desc);
-	const MassData mass = ComputeBoxMass(Vector3(0.1f, 1.0f, 0.3f), 100.0f);
+	const MassData mass = ComputeMass(Shape::MakeBox(Vector3(0.1f, 1.0f, 0.3f)), 100.0f);
 	world.SetMassData(body, mass);
 
 	const Vector3 impulse(1.0f, 2.0f, -3.0f);
@@ -148,7 +148,7 @@ TEST(World, ImpulseAtPointMatchesEffectiveMass)
 	BodyDesc desc;
 	desc.position = Vector3(3.0f, 1.0f, 0.0f);
 	const BodyId body = world.CreateBody(desc);
-	const MassData mass = ComputeBoxMass(Vector3(0.5f, 0.5f, 0.5f), 10.0f);
+	const MassData mass = ComputeMass(Shape::MakeBox(Vector3(0.5f, 0.5f, 0.5f)), 10.0f);
 	world.SetMassData(body, mass);
 
 	const Vector3 arm(0.5f, -0.5f, 0.2f);
@@ -196,7 +196,7 @@ TEST(World, SpinsAroundCenterOfMass)
 	desc.angularDamping = 0.0f;
 	const BodyId body = world.CreateBody(desc);
 
-	MassData mass = ComputeSphereMass(0.5f, 10.0f);
+	MassData mass = ComputeMass(Shape::MakeSphere(0.5f), 10.0f);
 	mass.localCenter = Vector3(1.0f, 0.0f, 0.0f);
 	world.SetMassData(body, mass);
 	CHECK(IsNear(world.GetPosition(body), Vector3()));
@@ -219,7 +219,7 @@ TEST(World, GyroscopicFlipsMiddleAxis)
 		desc.angularDamping = 0.0f;
 		desc.enableGyroscopic = isEnabled;
 		const BodyId body = world.CreateBody(desc);
-		world.SetMassData(body, ComputeBoxMass(Vector3(1.0f, 0.5f, 0.1f), 10.0f));
+		world.SetMassData(body, ComputeMass(Shape::MakeBox(Vector3(1.0f, 0.5f, 0.1f)), 10.0f));
 
 		const Float32 startEnergy = GetRotationEnergy(world, body);
 		Float32 lowest = 1.0f;
@@ -255,7 +255,7 @@ TEST(World, SameInputGivesSameResult)
 		desc.angularVelocity = Vector3(1.0f, 2.0f, 3.0f);
 		desc.enableGyroscopic = true;
 		const BodyId body = world.CreateBody(desc);
-		world.SetMassData(body, ComputeBoxMass(Vector3(0.2f, 1.0f, 0.4f), 50.0f));
+		world.SetMassData(body, ComputeMass(Shape::MakeBox(Vector3(0.2f, 1.0f, 0.4f)), 50.0f));
 		for (int i = 0; i < 500; ++i)
 		{
 			world.ApplyForceAt(body, Vector3(0.0f, 100.0f, 5.0f), world.GetPosition(body) + Vector3(0.1f, 0.0f, 0.0f));
