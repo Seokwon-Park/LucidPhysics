@@ -61,8 +61,6 @@ namespace Lucid
 	{
 		if (_body.type != BodyType::Dynamic)
 		{
-			_body.force = Vector3();
-			_body.torque = Vector3();
 			return;
 		}
 
@@ -76,9 +74,6 @@ namespace Lucid
 		// (1 - c * dt)를 곱하면 c가 클 때 부호가 뒤집힌다. 나누면 어떤 c에서도 0으로 줄기만 한다
 		_body.linearVelocity *= 1.0f / (1.0f + _body.linearDamping * _deltaTime);
 		_body.angularVelocity *= 1.0f / (1.0f + _body.angularDamping * _deltaTime);
-
-		_body.force = Vector3();
-		_body.torque = Vector3();
 	}
 
 	void IntegratePosition(RigidBody& _body, Float32 _deltaTime)
@@ -88,12 +83,15 @@ namespace Lucid
 			return;
 		}
 
-		_body.centerOfMass += _body.linearVelocity * _deltaTime;
+		_body.centerOfMass += (_body.linearVelocity + _body.linearCorrection) * _deltaTime;
 
 		// 각속도가 월드 좌표이므로 이번에 돈 만큼을 왼쪽에 곱한다. 각속도가 0이면 FromAxisAngle이 회전 없음을 돌려준다
-		const Float32 angle = _body.angularVelocity.Length() * _deltaTime;
-		const Quaternion rotation = Quaternion::FromAxisAngle(_body.angularVelocity, angle);
+		const Vector3 angularVelocity = _body.angularVelocity + _body.angularCorrection;
+		const Quaternion rotation = Quaternion::FromAxisAngle(angularVelocity, angularVelocity.Length() * _deltaTime);
 		_body.orientation = (rotation * _body.orientation).Normalized();
 		UpdateWorldInertia(_body);
+
+		_body.linearCorrection = Vector3();
+		_body.angularCorrection = Vector3();
 	}
 }

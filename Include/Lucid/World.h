@@ -35,12 +35,20 @@ namespace Lucid
 		Shape shape;
 		Pose localPose;                         // 바디 원점 기준
 		Float32 density = 1000.0f;              // kg/m³. 0이면 바디의 질량에 더하지 않는다
+		Float32 friction = 0.6f;                // 닿은 두 값을 곱해 제곱근을 쓴다. 0이면 미끄러진다
+		Float32 restitution = 0.0f;             // 튀는 정도, 0~1. 닿은 두 값 중 큰 것을 쓴다
 		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다
 	};
 
 	struct WorldDesc
 	{
 		Vector3 gravity = Vector3(0.0f, -9.81f, 0.0f);
+
+		// 많을수록 높은 탑과 큰 무게 차이에 강하고, 그만큼 느리다
+		// 같은 계산량이면 반복을 늘리는 것보다 Step을 잘게 나누는 쪽이 훨씬 안정적이다
+		UInt32 substeps = 4;                    // Step 하나를 이만큼 나눠 푼다. 접촉은 나누기 전에 한 번만 찾는다
+		UInt32 velocityIterations = 3;
+		UInt32 positionIterations = 1;          // 파고든 것을 밀어내는 반복
 	};
 
 	// 강체를 가지고 있고, 정해진 시간만큼 한 번에 움직인다
@@ -75,10 +83,9 @@ namespace Lucid
 		[[nodiscard]] UInt64 GetUserData(ShapeId _id) const;
 
 		// _deltaTime은 매번 같은 값이어야 한다. 프레임 시간을 그대로 넣지 말 것
-		// 지금은 접촉을 찾기만 하고 밀어내지는 않는다
 		void Step(Float32 _deltaTime);
 
-		// 지난 Step이 시작할 때의 자세에서 닿았거나 닿기 직전인 모양들
+		// 지난 Step이 시작할 때의 자세에서 닿았거나 닿기 직전인 모양들. 충격량은 그 Step에서 준 것이다
 		// 둘 다 Dynamic이 아니거나 같은 바디에 붙은 모양끼리는 찾지 않는다
 		// 구-구, 구-박스, 박스-박스만 찾는다. 캡슐과 다면체는 아직 아무것과도 닿지 않는다
 		[[nodiscard]] const DreamSTL::Array<Contact>& GetContacts() const;

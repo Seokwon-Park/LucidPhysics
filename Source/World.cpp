@@ -1,8 +1,11 @@
 #include "Lucid/World.h"
 
+#include <cmath>
+
 #include "DreamSTL/Utility.h"
 
 #include "Collide.h"
+#include "ContactSolver.h"
 #include "RigidBody.h"
 #include "SlotArray.h"
 
@@ -27,6 +30,27 @@ namespace Lucid
 			AABB box;
 		};
 
+		// FindContacts가 만드는 순서
+		bool IsBefore(const Contact& _a, const Contact& _b)
+		{
+			return _a.shapeA.index != _b.shapeA.index ? _a.shapeA.index < _b.shapeA.index : _a.shapeB.index < _b.shapeB.index;
+		}
+
+		void CopyImpulses(const Manifold& _from, Manifold& _to)
+		{
+			for (UInt32 i = 0; i < _to.pointCount; ++i)
+			{
+				for (UInt32 j = 0; j < _from.pointCount; ++j)
+				{
+					if (_to.points[i].featureId == _from.points[j].featureId)
+					{
+						_to.points[i].startImpulse = _from.points[j].startImpulse;
+						break;
+					}
+				}
+			}
+		}
+
 		bool IsCloserThan(const AABB& _a, const AABB& _b, Float32 _distance)
 		{
 			return _a.min.x <= _b.max.x + _distance && _b.min.x <= _a.max.x + _distance
@@ -37,11 +61,15 @@ namespace Lucid
 
 	struct World::State
 	{
-		Vector3 gravity;
+		WorldDesc settings;
 		SlotArray<RigidBody, BodyId> bodies;
 		SlotArray<AttachedShape, ShapeId> shapes;
 		DreamSTL::Array<Contact> contacts;
-		DreamSTL::Array<PlacedShape> placedShapes;      // FindContacts 안에서만 쓴다. 매번 할당하지 않으려고 남겨 둔다
+
+		// 아래는 Step 안에서만 쓴다. 매번 할당하지 않으려고 남겨 둔다
+		DreamSTL::Array<Contact> previousContacts;
+		DreamSTL::Array<PlacedShape> placedShapes;
+		ContactSolver solver;
 
 		[[nodiscard]] Pose GetWorldPose(const AttachedShape& _shape)
 		{
@@ -65,6 +93,7 @@ namespace Lucid
 				placedShapes.Add(placed);
 			});
 
+			previousContacts.Swap(contacts);
 			contacts.Clear();
 			for (UInt32 i = 0; i < placedShapes.Size(); ++i)
 			{
@@ -83,6 +112,36 @@ namespace Lucid
 						contacts.Add(Contact{ a.id, b.id, manifold });
 					}
 				}
+			}
+		}
+
+		// 같은 두 모양의 같은 점이면 지난 Step의 충격량에서 시작한다. 두 목록의 순서가 같으므로 나란히 훑는다
+		void KeepImpulses()
+		{
+			UInt32 old = 0;
+			for (Contact& contact : contacts)
+			{
+				while (old < previousContacts.Size() && IsBefore(previousContacts[old], contact))
+				{
+					++old;
+				}
+				if (old < previousContacts.Size() && previousContacts[old].shapeA == contact.shapeA
+					&& previousContacts[old].shapeB == contact.shapeB)
+				{
+					CopyImpulses(previousContacts[old].manifold, contact.manifold);
+				}
+			}
+		}
+
+		void PrepareSolver()
+		{
+			solver.Clear();
+			for (Contact& contact : contacts)
+			{
+				const AttachedShape& a = shapes.Get(contact.shapeA);
+				const AttachedShape& b = shapes.Get(contact.shapeB);
+				solver.Add(contact.manifold, bodies.Get(a.body), bodies.Get(b.body),
+					std::sqrt(a.desc.friction * b.desc.friction), std::fmax(a.desc.restitution, b.desc.restitution));
 			}
 		}
 
@@ -118,7 +177,8 @@ namespace Lucid
 	World::World(const WorldDesc& _desc)
 		: state(DreamSTL::MakeUnique<State>())
 	{
-		state->gravity = _desc.gravity;
+		LUCID_ASSERT(_desc.substeps > 0);
+		state->settings = _desc;
 	}
 
 	World::~World() = default;
@@ -170,6 +230,7 @@ namespace Lucid
 
 	ShapeId World::AddShape(BodyId _id, const ShapeDesc& _desc)
 	{
+		LUCID_ASSERT(_desc.friction >= 0.0f && _desc.restitution >= 0.0f && _desc.restitution <= 1.0f);
 		RigidBody& body = state->bodies.Get(_id);
 
 		AttachedShape shape{ _desc, _id };
@@ -229,11 +290,27 @@ namespace Lucid
 		LUCID_ASSERT(_deltaTime > 0.0f);
 
 		state->FindContacts();
+		state->KeepImpulses();
+		state->PrepareSolver();
 
 		// 속도를 먼저 바꾸고 그 속도로 위치를 옮긴다. 순서를 바꾸면 에너지가 계속 늘어난다
-		// 접촉과 조인트는 두 반복 사이에서 속도를 고친다
-		state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegrateVelocity(_body, state->gravity, _deltaTime); });
-		state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegratePosition(_body, _deltaTime); });
+		// 그 사이에 접촉이 속도를 고치므로 물체는 처음부터 파고들지 않는 쪽으로 움직인다
+		const WorldDesc& settings = state->settings;
+		const Float32 substepTime = _deltaTime / static_cast<Float32>(settings.substeps);
+		for (UInt32 i = 0; i < settings.substeps; ++i)
+		{
+			state->solver.Prepare(substepTime);
+			state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegrateVelocity(_body, settings.gravity, substepTime); });
+			state->solver.Solve(settings.velocityIterations, settings.positionIterations);
+			state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegratePosition(_body, substepTime); });
+		}
+		state->solver.StoreImpulses();
+
+		state->bodies.ForEach([](BodyId, RigidBody& _body)
+		{
+			_body.force = Vector3();
+			_body.torque = Vector3();
+		});
 	}
 
 	const DreamSTL::Array<Contact>& World::GetContacts() const

@@ -18,6 +18,10 @@ namespace Lucid
 		Vector3 force;                  // Step이 끝나면 0
 		Vector3 torque;
 
+		// 파고든 것을 밀어내는 속도. 이번 Step의 위치에만 쓰고 버린다 (ContactSolver.h)
+		Vector3 linearCorrection;
+		Vector3 angularCorrection;
+
 		MassData massData;
 		Float32 inverseMass = 0.0f;
 		Matrix3 inverseInertiaLocal;
