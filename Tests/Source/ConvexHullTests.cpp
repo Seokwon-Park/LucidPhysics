@@ -46,7 +46,7 @@ TEST(ConvexHull, RejectsBadInput)
 	badIndex[2][1] = 8;
 	CHECK(BuildConvexHull(vertices, badIndex) == nullptr);
 
-	DreamSTL::Array<DreamSTL::Array<UInt16>> insideOut;
+	DreamTL::Array<DreamTL::Array<UInt16>> insideOut;
 	for (const auto& face : BoxFaces())
 		insideOut.Add({ face[3], face[2], face[1], face[0] });
 	CHECK(BuildConvexHull(vertices, insideOut) == nullptr);
@@ -67,10 +67,10 @@ TEST(ConvexHull, RejectsBadInput)
 // 삼각형 면은 늘 평평하므로 볼록한지만 걸러 낸다. 정팔면체의 꼭짓점 하나를 안으로 밀어 넣는다
 TEST(ConvexHull, RejectsDent)
 {
-	DreamSTL::Array<Vector3> vertices = {
+	DreamTL::Array<Vector3> vertices = {
 		Vector3(1.0f, 0.0f, 0.0f), Vector3(-1.0f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f),
 		Vector3(0.0f, -1.0f, 0.0f), Vector3(0.0f, 0.0f, 1.0f), Vector3(0.0f, 0.0f, -1.0f) };
-	const DreamSTL::Array<DreamSTL::Array<UInt16>> faces = {
+	const DreamTL::Array<DreamTL::Array<UInt16>> faces = {
 		{ 0, 2, 4 }, { 2, 1, 4 }, { 1, 3, 4 }, { 3, 0, 4 }, { 2, 0, 5 }, { 1, 2, 5 }, { 3, 1, 5 }, { 0, 3, 5 } };
 	CHECK(BuildConvexHull(vertices, faces) != nullptr);
 
@@ -80,7 +80,7 @@ TEST(ConvexHull, RejectsDent)
 
 TEST(ConvexHull, RejectsFlat)
 {
-	const DreamSTL::Array<Vector3> square = {
+	const DreamTL::Array<Vector3> square = {
 		Vector3(0.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f), Vector3(1.0f, 1.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f) };
 	CHECK(BuildConvexHull(square, { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 3, 1 }, { 1, 3, 2 } }) == nullptr);
 }

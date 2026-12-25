@@ -1,6 +1,6 @@
 #pragma once
-#include "DreamSTL/Array.h"
-#include "DreamSTL/Utility.h"
+#include "DreamTL/Array.h"
+#include "DreamTL/Utility.h"
 
 #include "Lucid/Types.h"
 
@@ -26,7 +26,7 @@ namespace Lucid
 			}
 
 			Slot& slot = slots[index];
-			slot.value = DreamSTL::Move(_value);
+			slot.value = DreamTL::Move(_value);
 			slot.isAlive = true;
 			++count;
 			return Id{ index, slot.generation };
@@ -85,8 +85,8 @@ namespace Lucid
 			bool isAlive = false;
 		};
 
-		DreamSTL::Array<Slot> slots;
-		DreamSTL::Array<UInt32> freeIndices;
+		DreamTL::Array<Slot> slots;
+		DreamTL::Array<UInt32> freeIndices;
 		UInt32 count = 0;
 	};
 }

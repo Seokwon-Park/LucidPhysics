@@ -23,12 +23,12 @@ namespace Lucid
 		Float32 radius = 0.0f;                          // Sphere, Capsule. 나머지는 0
 		Float32 halfHeight = 0.0f;                      // Capsule. 선분 길이의 절반이라 양 끝의 반구는 들어가지 않는다
 		Vector3 halfExtents;                            // Box
-		DreamSTL::SharedPtr<const ConvexHull> hull;     // Hull. 여러 모양이 같은 것을 함께 쓸 수 있다
+		DreamTL::SharedPtr<const ConvexHull> hull;     // Hull. 여러 모양이 같은 것을 함께 쓸 수 있다
 
 		[[nodiscard]] static Shape MakeSphere(Float32 _radius);
 		[[nodiscard]] static Shape MakeBox(const Vector3& _halfExtents);
 		[[nodiscard]] static Shape MakeCapsule(Float32 _halfHeight, Float32 _radius);
-		[[nodiscard]] static Shape MakeHull(const DreamSTL::SharedPtr<const ConvexHull>& _hull);
+		[[nodiscard]] static Shape MakeHull(const DreamTL::SharedPtr<const ConvexHull>& _hull);
 	};
 
 	// 축에 나란한 상자. 월드 좌표

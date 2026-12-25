@@ -1,6 +1,6 @@
 #pragma once
-#include "DreamSTL/Array.h"
-#include "DreamSTL/UniquePtr.h"
+#include "DreamTL/Array.h"
+#include "DreamTL/UniquePtr.h"
 
 #include "Contact.h"
 #include "Mass.h"
@@ -88,7 +88,7 @@ namespace Lucid
 		// 지난 Step이 시작할 때의 자세에서 닿았거나 닿기 직전인 모양들. 충격량은 그 Step에서 준 것이다
 		// 둘 다 Dynamic이 아니거나 같은 바디에 붙은 모양끼리는 찾지 않는다
 		// 구-구, 구-박스, 박스-박스만 찾는다. 캡슐과 다면체는 아직 아무것과도 닿지 않는다
-		[[nodiscard]] const DreamSTL::Array<Contact>& GetContacts() const;
+		[[nodiscard]] const DreamTL::Array<Contact>& GetContacts() const;
 
 		// 모양에서 계산한 질량 대신 쓴다. 바디 원점과 방향은 그대로다. 모양을 붙이거나 떼면 다시 계산한 값으로 돌아간다
 		// Dynamic이 아니면 질량중심만 쓰인다
@@ -119,6 +119,6 @@ namespace Lucid
 
 	private:
 		struct State;
-		DreamSTL::UniquePtr<State> state;
+		DreamTL::UniquePtr<State> state;
 	};
 }

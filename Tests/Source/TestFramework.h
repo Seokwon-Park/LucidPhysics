@@ -3,7 +3,7 @@
 //
 //   TEST(Array, AddGrows)
 //   {
-//       DreamSTL::Array<int> a;
+//       DreamTL::Array<int> a;
 //       a.Add(1);
 //       CHECK(a.Size() == 1);     // 실패해도 계속 진행
 //       REQUIRE(!a.IsEmpty());    // 실패하면 이 테스트만 즉시 종료

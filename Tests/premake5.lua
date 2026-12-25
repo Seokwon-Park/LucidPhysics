@@ -9,7 +9,7 @@ project "LucidPhysics.Tests"
 
 	files       { "Source/**.h", "Source/**.cpp" }
 	includedirs { "../Include", "../Source" }
-	externalincludedirs { LUCID_DAYDREAMMATH_DIR, path.join(LUCID_DREAMSTL_DIR, "Include") }
+	externalincludedirs { LUCID_DAYDREAMMATH_DIR, path.join(LUCID_DREAMTL_DIR, "Include") }
 	links       { "LucidPhysics" }
 
 	warnings "Extra"

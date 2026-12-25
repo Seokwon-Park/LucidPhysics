@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-#include "DreamSTL/Utility.h"
+#include "DreamTL/Utility.h"
 
 #include "Collide.h"
 #include "ContactSolver.h"
@@ -64,11 +64,11 @@ namespace Lucid
 		WorldDesc settings;
 		SlotArray<RigidBody, BodyId> bodies;
 		SlotArray<AttachedShape, ShapeId> shapes;
-		DreamSTL::Array<Contact> contacts;
+		DreamTL::Array<Contact> contacts;
 
 		// 아래는 Step 안에서만 쓴다. 매번 할당하지 않으려고 남겨 둔다
-		DreamSTL::Array<Contact> previousContacts;
-		DreamSTL::Array<PlacedShape> placedShapes;
+		DreamTL::Array<Contact> previousContacts;
+		DreamTL::Array<PlacedShape> placedShapes;
 		ContactSolver solver;
 
 		[[nodiscard]] Pose GetWorldPose(const AttachedShape& _shape)
@@ -175,7 +175,7 @@ namespace Lucid
 	};
 
 	World::World(const WorldDesc& _desc)
-		: state(DreamSTL::MakeUnique<State>())
+		: state(DreamTL::MakeUnique<State>())
 	{
 		LUCID_ASSERT(_desc.substeps > 0);
 		state->settings = _desc;
@@ -201,7 +201,7 @@ namespace Lucid
 		}
 		state->UpdateMass(body);
 		SetPose(body, _desc.position, _desc.orientation);
-		return state->bodies.Add(DreamSTL::Move(body));
+		return state->bodies.Add(DreamTL::Move(body));
 	}
 
 	bool World::DestroyBody(BodyId _id)
@@ -235,7 +235,7 @@ namespace Lucid
 
 		AttachedShape shape{ _desc, _id };
 		shape.desc.localPose.orientation.Normalize();
-		const ShapeId id = state->shapes.Add(DreamSTL::Move(shape));
+		const ShapeId id = state->shapes.Add(DreamTL::Move(shape));
 		body.shapes.Add(id);
 		state->UpdateMass(body);
 		return id;
@@ -313,7 +313,7 @@ namespace Lucid
 		});
 	}
 
-	const DreamSTL::Array<Contact>& World::GetContacts() const
+	const DreamTL::Array<Contact>& World::GetContacts() const
 	{
 		return state->contacts;
 	}

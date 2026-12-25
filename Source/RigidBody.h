@@ -1,5 +1,5 @@
 #pragma once
-#include "DreamSTL/Array.h"
+#include "DreamTL/Array.h"
 
 #include "Lucid/World.h"
 
@@ -31,7 +31,7 @@ namespace Lucid
 		Float32 angularDamping = 0.0f;
 		Float32 gravityScale = 1.0f;
 		UInt64 userData = 0;
-		DreamSTL::Array<ShapeId> shapes;
+		DreamTL::Array<ShapeId> shapes;
 	};
 
 	[[nodiscard]] Vector3 GetOrigin(const RigidBody& _body);

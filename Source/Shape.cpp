@@ -113,7 +113,7 @@ namespace Lucid
 		return shape;
 	}
 
-	Shape Shape::MakeHull(const DreamSTL::SharedPtr<const ConvexHull>& _hull)
+	Shape Shape::MakeHull(const DreamTL::SharedPtr<const ConvexHull>& _hull)
 	{
 		LUCID_ASSERT(_hull != nullptr);
 		Shape shape;

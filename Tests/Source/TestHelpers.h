@@ -31,14 +31,14 @@ namespace Lucid::Test
 	}
 
 	// 꼭짓점 번호의 비트 0, 1, 2가 X, Y, Z의 + 쪽인지를 나타낸다
-	inline DreamSTL::Array<DreamSTL::Array<UInt16>> BoxFaces()
+	inline DreamTL::Array<DreamTL::Array<UInt16>> BoxFaces()
 	{
 		return { { 1, 3, 7, 5 }, { 0, 4, 6, 2 }, { 2, 6, 7, 3 }, { 0, 1, 5, 4 }, { 4, 5, 7, 6 }, { 0, 2, 3, 1 } };
 	}
 
-	inline DreamSTL::Array<Vector3> BoxVertices(const Vector3& _halfExtents, const Vector3& _center = Vector3())
+	inline DreamTL::Array<Vector3> BoxVertices(const Vector3& _halfExtents, const Vector3& _center = Vector3())
 	{
-		DreamSTL::Array<Vector3> vertices;
+		DreamTL::Array<Vector3> vertices;
 		for (int i = 0; i < 8; ++i)
 		{
 			const Vector3 sign((i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f, (i & 4) ? 1.0f : -1.0f);
@@ -48,7 +48,7 @@ namespace Lucid::Test
 	}
 
 	// 면이 셋인 옆면과 삼각형 밑면. 대칭이 아니고 원점에서 벗어나 있다
-	inline DreamSTL::SharedPtr<const ConvexHull> MakeTetrahedron()
+	inline DreamTL::SharedPtr<const ConvexHull> MakeTetrahedron()
 	{
 		return BuildConvexHull(
 			{ Vector3(1.0f, 0.0f, 0.0f), Vector3(3.0f, 0.0f, 0.0f), Vector3(1.0f, 1.0f, 0.0f), Vector3(1.0f, 0.0f, 1.5f) },

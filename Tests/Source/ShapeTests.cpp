@@ -8,7 +8,7 @@ using namespace Lucid::Test;
 
 namespace
 {
-	DreamSTL::Array<Shape> AllShapes()
+	DreamTL::Array<Shape> AllShapes()
 	{
 		return {
 			Shape::MakeSphere(0.7f),
@@ -55,7 +55,7 @@ TEST(Shape, SupportIsFarthestPoint)
 	std::mt19937 random(1);
 	for (const Shape& shape : AllShapes())
 	{
-		DreamSTL::Array<Vector3> inside;
+		DreamTL::Array<Vector3> inside;
 		const AABB box = ComputeAABB(shape, Pose{});
 		for (int i = 0; i < 5000; ++i)
 		{

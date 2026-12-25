@@ -1,6 +1,6 @@
 #pragma once
-#include "DreamSTL/Array.h"
-#include "DreamSTL/SharedPtr.h"
+#include "DreamTL/Array.h"
+#include "DreamTL/SharedPtr.h"
 
 #include "Types.h"
 
@@ -27,9 +27,9 @@ namespace Lucid
 			UInt16 firstEdge = 0;
 		};
 
-		DreamSTL::Array<Vector3> vertices;
-		DreamSTL::Array<HalfEdge> edges;
-		DreamSTL::Array<Face> faces;
+		DreamTL::Array<Vector3> vertices;
+		DreamTL::Array<HalfEdge> edges;
+		DreamTL::Array<Face> faces;
 	};
 
 	// 꼭짓점과, 면마다 꼭짓점 번호를 순서대로 적은 목록으로 만든다
@@ -37,6 +37,6 @@ namespace Lucid
 	//
 	// 볼록하지 않거나, 구멍이 있거나, 납작하거나, 면이 평평하지 않거나, 안 쓰는 꼭짓점이 있으면 비어 있는 포인터를 돌려준다
 	// 점만 가지고 면을 찾아 주지는 않는다
-	[[nodiscard]] DreamSTL::SharedPtr<const ConvexHull> BuildConvexHull(
-		const DreamSTL::Array<Vector3>& _vertices, const DreamSTL::Array<DreamSTL::Array<UInt16>>& _faces);
+	[[nodiscard]] DreamTL::SharedPtr<const ConvexHull> BuildConvexHull(
+		const DreamTL::Array<Vector3>& _vertices, const DreamTL::Array<DreamTL::Array<UInt16>>& _faces);
 }

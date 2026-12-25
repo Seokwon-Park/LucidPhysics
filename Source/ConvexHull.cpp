@@ -8,7 +8,7 @@ namespace Lucid
 	namespace
 	{
 		// 이 거리보다 가까우면 면 위에 있다고 본다. 다면체 크기에 비례한다
-		Float32 GetTolerance(const DreamSTL::Array<Vector3>& _vertices)
+		Float32 GetTolerance(const DreamTL::Array<Vector3>& _vertices)
 		{
 			Vector3 min = _vertices[0];
 			Vector3 max = _vertices[0];
@@ -21,7 +21,7 @@ namespace Lucid
 		}
 
 		// 면 하나를 추가한다. 번호가 잘못됐거나 면이 볼록한 다각형이 아니면 false
-		bool AddFace(ConvexHull& _hull, const DreamSTL::Array<UInt16>& _indices)
+		bool AddFace(ConvexHull& _hull, const DreamTL::Array<UInt16>& _indices)
 		{
 			const auto count = _indices.Size();
 			if (count < 3 || _hull.edges.Size() + count > std::numeric_limits<UInt16>::max())
@@ -127,15 +127,15 @@ namespace Lucid
 		}
 	}
 
-	DreamSTL::SharedPtr<const ConvexHull> BuildConvexHull(
-		const DreamSTL::Array<Vector3>& _vertices, const DreamSTL::Array<DreamSTL::Array<UInt16>>& _faces)
+	DreamTL::SharedPtr<const ConvexHull> BuildConvexHull(
+		const DreamTL::Array<Vector3>& _vertices, const DreamTL::Array<DreamTL::Array<UInt16>>& _faces)
 	{
 		if (_vertices.Size() < 4 || _faces.Size() < 4)
 		{
 			return nullptr;
 		}
 
-		auto hull = DreamSTL::MakeShared<ConvexHull>();
+		auto hull = DreamTL::MakeShared<ConvexHull>();
 		hull->vertices = _vertices;
 		for (const auto& indices : _faces)
 		{

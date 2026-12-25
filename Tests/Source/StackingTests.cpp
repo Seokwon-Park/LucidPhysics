@@ -297,8 +297,8 @@ TEST(Stacking, PyramidStands)
 	constexpr int Base = 20;
 	World world;
 	(void)AddFloor(world);
-	DreamSTL::Array<BodyId> boxes;
-	DreamSTL::Array<Vector3> starts;
+	DreamTL::Array<BodyId> boxes;
+	DreamTL::Array<Vector3> starts;
 	for (int row = 0; row < Base; ++row)
 		for (int i = 0; i < Base - row; ++i)
 		{
