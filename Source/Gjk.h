@@ -1,0 +1,16 @@
+#pragma once
+#include "Lucid/Shape.h"
+
+namespace Lucid
+{
+	struct GjkResult
+	{
+		Float32 distance = 0.0f;        // 0이면 겹쳤고, 두 점은 뜻이 없다
+		Vector3 pointA;                 // 서로 가장 가까운 자리. A의 좌표
+		Vector3 pointB;
+	};
+
+	// 두 뼈대 사이의 거리. 반지름은 부르는 쪽이 뺀다 (Shape.h)
+	// _bInA는 A의 좌표로 적은 B의 자세
+	[[nodiscard]] GjkResult GjkDistance(const Shape& _a, const Shape& _b, const Pose& _bInA);
+}

@@ -24,7 +24,7 @@ namespace Lucid
 		bool AddFace(ConvexHull& _hull, const DreamTL::Array<UInt16>& _indices)
 		{
 			const auto count = _indices.Size();
-			if (count < 3 || _hull.edges.Size() + count > std::numeric_limits<UInt16>::max())
+			if (count < 3 || count > ConvexHull::MaxFaceVertices || _hull.edges.Size() + count > std::numeric_limits<UInt16>::max())
 			{
 				return false;
 			}
@@ -130,7 +130,7 @@ namespace Lucid
 	DreamTL::SharedPtr<const ConvexHull> BuildConvexHull(
 		const DreamTL::Array<Vector3>& _vertices, const DreamTL::Array<DreamTL::Array<UInt16>>& _faces)
 	{
-		if (_vertices.Size() < 4 || _faces.Size() < 4)
+		if (_vertices.Size() < 4 || _faces.Size() < 4 || _faces.Size() > ConvexHull::MaxFaces)
 		{
 			return nullptr;
 		}

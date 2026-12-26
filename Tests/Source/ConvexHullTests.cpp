@@ -1,3 +1,4 @@
+#include "RandomShapes.h"
 #include "TestFramework.h"
 #include "TestHelpers.h"
 
@@ -83,4 +84,10 @@ TEST(ConvexHull, RejectsFlat)
 	const DreamTL::Array<Vector3> square = {
 		Vector3(0.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f), Vector3(1.0f, 1.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f) };
 	CHECK(BuildConvexHull(square, { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 3, 1 }, { 1, 3, 2 } }) == nullptr);
+}
+
+TEST(ConvexHull, RejectsTooManyFaceVertices)
+{
+	CHECK(MakePrism(ConvexHull::MaxFaceVertices, 1.0f, 1.0f) != nullptr);
+	CHECK(MakePrism(ConvexHull::MaxFaceVertices + 1, 1.0f, 1.0f) == nullptr);
 }

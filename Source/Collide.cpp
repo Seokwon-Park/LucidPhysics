@@ -66,11 +66,11 @@ namespace Lucid
 
 		// [A의 종류][B의 종류]. 종류 번호가 작은 쪽이 A인 칸만 채운다
 		constexpr CollideFunction Functions[4][4] = {
-			//            Sphere          Box               Capsule  Hull
-			/* Sphere  */ { CollideSpheres, CollideSphereBox, nullptr, nullptr },
-			/* Box     */ { nullptr,        CollideBoxes,     nullptr, nullptr },
-			/* Capsule */ { nullptr,        nullptr,          nullptr, nullptr },
-			/* Hull    */ { nullptr,        nullptr,          nullptr, nullptr },
+			//            Sphere          Box               Capsule                 Hull
+			/* Sphere  */ { CollideSpheres, CollideSphereBox, CollideSphereCapsule,   CollideSpherePolytope },
+			/* Box     */ { nullptr,        CollideBoxes,     CollidePolytopeCapsule, CollidePolytopes },
+			/* Capsule */ { nullptr,        nullptr,          CollideCapsules,        CollideCapsuleHull },
+			/* Hull    */ { nullptr,        nullptr,          nullptr,                CollidePolytopes },
 		};
 	}
 
@@ -78,12 +78,53 @@ namespace Lucid
 	{
 		if (_a.type > _b.type)
 		{
-			Manifold result = Collide(_b, _poseB, _a, _poseA);
-			result.normal = result.normal * -1.0f;
-			return result;
+			return FlipManifold(Collide(_b, _poseB, _a, _poseA));
 		}
 
-		const CollideFunction function = Functions[static_cast<int>(_a.type)][static_cast<int>(_b.type)];
-		return function != nullptr ? function(_a, _poseA, _b, _poseB) : Manifold{};
+		return Functions[static_cast<int>(_a.type)][static_cast<int>(_b.type)](_a, _poseA, _b, _poseB);
+	}
+
+	Manifold TransformManifold(const Manifold& _manifold, const Pose& _pose)
+	{
+		Manifold result = _manifold;
+		result.normal = Quaternion::RotateVector(_pose.orientation, _manifold.normal);
+		for (UInt32 i = 0; i < _manifold.pointCount; ++i)
+		{
+			result.points[i].position = _pose.TransformPoint(_manifold.points[i].position);
+		}
+		return result;
+	}
+
+	Manifold FlipManifold(const Manifold& _manifold)
+	{
+		Manifold result = _manifold;
+		result.normal = _manifold.normal * -1.0f;
+		return result;
+	}
+
+	SegmentPair FindClosestOnSegments(const Vector3& _startA, const Vector3& _endA, const Vector3& _startB, const Vector3& _endB)
+	{
+		const auto clamp = [](Float32 _t) { return std::fmin(std::fmax(_t, 0.0f), 1.0f); };
+
+		const Vector3 a = _endA - _startA;
+		const Vector3 b = _endB - _startB;
+		const Vector3 offset = _startB - _startA;
+		const Float32 aa = Vector3::Dot(a, a);
+		const Float32 bb = Vector3::Dot(b, b);
+		const Float32 ab = Vector3::Dot(a, b);
+		const Float32 ao = Vector3::Dot(a, offset);
+		const Float32 bo = Vector3::Dot(b, offset);
+
+		// 두 직선에서 가장 가까운 자리를 A 안으로 자르고, 거기서 가장 가까운 B의 자리를 찾는다
+		// B를 벗어났으면 B의 끝에서 A의 자리를 다시 찾는다. 나란하면 어디든 같으므로 A의 시작점에서 출발한다
+		const Float32 determinant = aa * bb - ab * ab;
+		Float32 s = determinant > 1e-6f * aa * bb ? clamp((ao * bb - bo * ab) / determinant) : 0.0f;
+		Float32 t = bb > 0.0f ? (ab * s - bo) / bb : 0.0f;
+		if (t < 0.0f || t > 1.0f || bb == 0.0f)
+		{
+			t = clamp(t);
+			s = aa > 0.0f ? clamp((ab * t + ao) / aa) : 0.0f;
+		}
+		return SegmentPair{ _startA + a * s, _startB + b * t };
 	}
 }

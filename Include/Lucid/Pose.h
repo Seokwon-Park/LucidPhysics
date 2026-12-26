@@ -19,5 +19,16 @@ namespace Lucid
 		{
 			return Pose{ TransformPoint(_pose.position), orientation * _pose.orientation };
 		}
+
+		// 바깥 좌표로 적은 값을 이 자세를 기준으로 바꾼다
+		[[nodiscard]] Vector3 InverseTransformPoint(const Vector3& _point) const
+		{
+			return Quaternion::RotateVector(orientation.Conjugate(), _point - position);
+		}
+
+		[[nodiscard]] Pose InverseTransformPose(const Pose& _pose) const
+		{
+			return Pose{ InverseTransformPoint(_pose.position), orientation.Conjugate() * _pose.orientation };
+		}
 	};
 }

@@ -1,3 +1,4 @@
+#include "RandomShapes.h"
 #include "TestFramework.h"
 #include "TestHelpers.h"
 
@@ -347,4 +348,127 @@ TEST(Stacking, SameInputGivesSameResult)
 	}
 	for (int i = 0; i < 5; ++i)
 		CHECK(positions[0][i] == positions[1][i]);
+}
+
+// 누운 캡슐이 시소처럼 흔들리지 않고 멈춘다. 박스보다 긴 것도, 비스듬히 떨어진 것도 마찬가지다
+TEST(Stacking, CapsuleLiesStill)
+{
+	const Vector3 forward(0.0f, 0.0f, 1.0f);
+	for (const Float32 halfHeight : { 0.3f, 1.0f })
+		for (const Float32 tilt : { 0.0f, 10.0f })
+		{
+			World world;
+			(void)AddBody(world, BodyType::Static, Shape::MakeBox(HalfBox), Vector3(0.0f, -0.5f, 0.0f));
+			const BodyId capsule = AddBody(world, BodyType::Dynamic, Shape::MakeCapsule(halfHeight, 0.2f),
+				Vector3(0.0f, 0.4f, 0.0f), {}, Turn(forward, 90.0f + tilt));
+			StepSeconds(world, 5.0f);
+			CHECK(IsNear(world.GetPosition(capsule).y, 0.2f, 0.01f));
+			CHECK(IsNear(Quaternion::RotateVector(world.GetOrientation(capsule), Up).y, 0.0f, 0.01f));
+			CHECK(world.GetLinearVelocity(capsule).Length() < 0.01f);
+			CHECK(world.GetAngularVelocity(capsule).Length() < 0.01f);
+			REQUIRE(world.GetContacts().Size() == 1);
+			CHECK(world.GetContacts()[0].manifold.pointCount == 2);
+		}
+}
+
+// 박스 다섯 단 위에 여러 다면체를 하나씩 올린다
+TEST(Stacking, HullsRestOnTower)
+{
+	const auto tetrahedron = BuildConvexHull(
+		{ Vector3(-0.4f, 0.0f, -0.3f), Vector3(0.4f, 0.0f, -0.3f), Vector3(0.0f, 0.0f, 0.4f), Vector3(0.0f, 0.6f, -0.05f) },
+		{ { 0, 1, 2 }, { 0, 3, 1 }, { 1, 3, 2 }, { 2, 3, 0 } });
+	REQUIRE(tetrahedron != nullptr);
+
+	// 정팔면체는 면을 아래로 돌려서 놓는다
+	const Vector3 faceNormal = Vector3(1.0f, 1.0f, 1.0f).Normalized();
+	const Quaternion faceDown = Quaternion::FromAxisAngle(Vector3::Cross(faceNormal, Up * -1.0f), std::acos(-faceNormal.y));
+
+	const DreamTL::SharedPtr<const ConvexHull> hulls[] = { tetrahedron, MakeOctahedron(0.5f), MakePrism(6, 0.4f, 0.3f), MakePrism(32, 0.4f, 0.3f) };
+	const Quaternion rotations[] = { Quaternion(), faceDown, Quaternion(), Quaternion() };
+	for (int k = 0; k < 4; ++k)
+	{
+		World world;
+		(void)AddFloor(world);
+		for (int i = 0; i < 5; ++i)
+			(void)AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 0.5f + i, 0.0f));
+		const Shape shape = Shape::MakeHull(hulls[k]);
+		const Float32 lowest = GetWorldSupport(shape, Pose{ Vector3(), rotations[k] }, Up * -1.0f).y;
+		const BodyId top = AddBody(world, BodyType::Dynamic, shape, Vector3(0.0f, 5.05f - lowest, 0.0f), {}, rotations[k]);
+		StepSeconds(world, 10.0f);
+		CHECK(IsNear(world.GetPosition(top), Vector3(0.0f, 5.0f - lowest, 0.0f), 0.05f));
+		CHECK(world.GetLinearVelocity(top).Length() < 0.02f);
+		CHECK(world.GetAngularVelocity(top).Length() < 0.02f);
+	}
+}
+
+// 다면체로 만든 박스도 박스만큼 잘 쌓인다
+TEST(Stacking, HullTowerStands)
+{
+	const Shape shape = Shape::MakeHull(BuildConvexHull(BoxVertices(HalfBox), BoxFaces()));
+	World world;
+	(void)AddFloor(world);
+	BodyId boxes[10];
+	for (int i = 0; i < 10; ++i)
+		boxes[i] = AddBody(world, BodyType::Dynamic, shape, Vector3(0.0f, 0.5f + i, 0.0f));
+	StepSeconds(world, 30.0f);
+	for (int i = 0; i < 10; ++i)
+		CHECK(IsNear(world.GetPosition(boxes[i]), Vector3(0.0f, 0.5f + i, 0.0f), 0.03f));
+	CHECK(world.GetLinearVelocity(boxes[9]).Length() < 0.02f);
+}
+
+// 공이 다면체의 윗면을 굴러 모서리를 넘어 떨어진다. 넘는 동안 튀거나 걸리지 않는다
+TEST(Stacking, BallRollsOffHullEdge)
+{
+	World world;
+	(void)AddFloor(world);
+	(void)AddBody(world, BodyType::Static, Shape::MakeHull(MakePrism(8, 1.0f, 0.5f)), Vector3(0.0f, 0.5f, 0.0f));
+	const BodyId ball = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.3f), Vector3(0.0f, 1.3f, 0.0f));
+	world.SetLinearVelocity(ball, Vector3(0.8f, 0.0f, 0.1f));
+	Float32 highest = 0.0f;
+	Float32 slowest = 1.0f;
+	for (int i = 0; i < 300; ++i)
+	{
+		world.Step(DeltaTime);
+		highest = std::fmax(highest, world.GetPosition(ball).y);
+		if (world.GetPosition(ball).x < 1.5f)
+			slowest = std::fmin(slowest, world.GetLinearVelocity(ball).x);
+	}
+	CHECK(highest < 1.305f);
+	CHECK(slowest > 0.4f);
+	CHECK(world.GetPosition(ball).x > 1.5f);
+	CHECK(IsNear(world.GetPosition(ball).y, 0.3f, 0.01f));
+}
+
+// 네 모양을 섞어 상자 안에 쏟는다. 바닥이나 벽을 뚫거나 끝없이 떨지 않아야 한다
+TEST(Stacking, MixedPileSettles)
+{
+	std::mt19937 random(21);
+	World world;
+	(void)AddFloor(world);
+	for (int i = 0; i < 4; ++i)
+	{
+		const Float32 sign = i % 2 == 0 ? 1.0f : -1.0f;
+		const bool isX = i < 2;
+		(void)AddBody(world, BodyType::Static, Shape::MakeBox(isX ? Vector3(1.0f, 10.0f, 5.0f) : Vector3(5.0f, 10.0f, 1.0f)),
+			isX ? Vector3(3.0f * sign, 10.0f, 0.0f) : Vector3(0.0f, 10.0f, 3.0f * sign));
+	}
+	const Shape shapes[] = { Shape::MakeSphere(0.3f), Shape::MakeBox(Vector3(0.3f, 0.2f, 0.4f)), Shape::MakeCapsule(0.3f, 0.2f),
+		Shape::MakeHull(MakePrism(6, 0.35f, 0.25f)), Shape::MakeHull(MakeOctahedron(0.4f)) };
+	DreamTL::Array<BodyId> bodies;
+	for (int i = 0; i < 50; ++i)
+		bodies.Add(AddBody(world, BodyType::Dynamic, shapes[i % 5],
+			Vector3(RandomRange(random, -1.4f, 1.4f), 1.0f + i * 0.15f, RandomRange(random, -1.4f, 1.4f)), {}, RandomRotation(random)));
+	StepSeconds(world, 12.0f);
+
+	int escaped = 0;
+	Float32 energy = 0.0f;
+	for (const BodyId id : bodies)
+	{
+		const Vector3 p = world.GetPosition(id);
+		escaped += p.y < 0.1f || std::abs(p.x) > 2.0f || std::abs(p.z) > 2.0f ? 1 : 0;
+		energy += world.GetLinearVelocity(id).Length() / 50.0f;
+	}
+	std::printf("    average speed %g\n", energy);
+	CHECK(escaped == 0);
+	CHECK(energy < 0.05f);
 }

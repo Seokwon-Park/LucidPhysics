@@ -3,6 +3,8 @@
 #include <cmath>
 #include <limits>
 
+#include "ClipFace.h"
+
 // 박스 두 개의 접촉점
 //
 // 1. 분리축: 어느 방향에서 봐도 겹쳐 보이면 닿은 것이다. 볼 방향은 15개면 된다 (면 3 + 3, 모서리끼리 9)
@@ -15,14 +17,6 @@ namespace Lucid
 {
 	namespace
 	{
-		// 더 좋은 축으로 바꾸려면 이만큼은 나아야 한다
-		// 거의 같은 두 축이 번갈아 뽑히면 접촉점이 통째로 바뀌어 쌓인 박스가 떤다
-		constexpr Float32 AxisTolerance = 0.005f;
-
-		// 기준면보다 조금 넓게 자른다. 같은 크기의 박스를 쌓으면 꼭짓점이 경계에 정확히 놓이는데,
-		// 오차 때문에 잘렸다 안 잘렸다 하면 같은 점의 번호가 계속 바뀐다
-		constexpr Float32 ClipTolerance = 0.001f;
-
 		// 사각형을 평면 네 개로 자르면 꼭짓점은 많아야 8개다
 		constexpr int MaxClipPoints = 8;
 
@@ -39,28 +33,6 @@ namespace Lucid
 			Vector3 normal;         // A에서 B로
 			int indexA = -1;        // 면이면 한쪽만, 모서리면 둘 다 0 이상
 			int indexB = -1;
-		};
-
-		struct ClipPoint
-		{
-			Vector3 position;
-			UInt32 id = 0;
-			UInt32 edge = 0;        // 다음 점으로 가는 변. 0~3은 원래 면의 변, 4~7은 자른 평면을 따라 생긴 변
-		};
-
-		struct ClipPolygon
-		{
-			ClipPoint points[MaxClipPoints];
-			int count = 0;
-
-			void Add(const ClipPoint& _point)
-			{
-				LUCID_ASSERT(count < MaxClipPoints);
-				if (count < MaxClipPoints)
-				{
-					points[count++] = _point;
-				}
-			}
 		};
 
 		Box MakeBox(const Shape& _shape, const Pose& _pose)
@@ -103,119 +75,10 @@ namespace Lucid
 			}
 		}
 
-		UInt32 PackId(UInt32 _reference, UInt32 _incident, UInt32 _from, UInt32 _cut)
-		{
-			return _reference << 24 | _incident << 16 | _from << 8 | _cut;
-		}
-
 		// 축 번호와 앞뒤를 0~5로
 		UInt32 GetFaceNumber(int _axis, Float32 _sign)
 		{
 			return static_cast<UInt32>(_axis * 2 + (_sign > 0.0f ? 1 : 0));
-		}
-
-		// Dot(p, _normal) <= _offset인 쪽만 남긴다
-		ClipPolygon Clip(const ClipPolygon& _polygon, const Vector3& _normal, Float32 _offset, UInt32 _plane)
-		{
-			ClipPolygon result;
-			for (int i = 0; i < _polygon.count; ++i)
-			{
-				const ClipPoint& current = _polygon.points[i];
-				const ClipPoint& next = _polygon.points[(i + 1) % _polygon.count];
-				const Float32 currentDistance = Vector3::Dot(current.position, _normal) - _offset;
-				const Float32 nextDistance = Vector3::Dot(next.position, _normal) - _offset;
-				const bool isCurrentInside = currentDistance <= 0.0f;
-				const bool isNextInside = nextDistance <= 0.0f;
-
-				if (isCurrentInside)
-				{
-					result.Add(current);
-				}
-				if (isCurrentInside != isNextInside)
-				{
-					const Float32 t = currentDistance / (currentDistance - nextDistance);
-					ClipPoint cut;
-					cut.position = current.position + (next.position - current.position) * t;
-					cut.id = PackId(0, 0, current.edge, 4 + _plane);
-					cut.edge = isCurrentInside ? 4 + _plane : current.edge;
-					result.Add(cut);
-				}
-			}
-			return result;
-		}
-
-		// 넓이가 가장 큰 네 점을 고른다. 많아야 8개 중 4개라 모두 비교해도 70번이다
-		// _required가 0 이상이면 그 점은 꼭 넣는다
-		void ChooseWidest(const ContactPoint* _points, int _count, int _required, int (&_outChosen)[4])
-		{
-			Float32 largest = 0.0f;
-			for (int a = 0; a < _count; ++a)
-			for (int b = a + 1; b < _count; ++b)
-			for (int c = b + 1; c < _count; ++c)
-			for (int d = c + 1; d < _count; ++d)
-			{
-				if (_required >= 0 && a != _required && b != _required && c != _required && d != _required)
-				{
-					continue;
-				}
-
-				// 점은 다각형을 따라 순서대로 있으므로 넓이는 두 대각선의 외적에 비례한다
-				const Float32 area = Vector3::Cross(
-					_points[c].position - _points[a].position, _points[d].position - _points[b].position).Length();
-
-				// 비슷하면 먼저 찾은 것을 쓴다. 작은 오차로 매번 다른 점이 뽑히지 않게 한다
-				if (area > largest * 1.02f)
-				{
-					largest = area;
-					_outChosen[0] = a;
-					_outChosen[1] = b;
-					_outChosen[2] = c;
-					_outChosen[3] = d;
-				}
-			}
-		}
-
-		int FindDeepest(const ContactPoint* _points, int _count)
-		{
-			int deepest = 0;
-			for (int i = 1; i < _count; ++i)
-			{
-				if (_points[i].separation < _points[deepest].separation)
-				{
-					deepest = i;
-				}
-			}
-			return deepest;
-		}
-
-		// 네 점만 남긴다. 넓게 퍼진 네 점이어야 박스가 기울지 않는다
-		void AddReduced(Manifold& _manifold, const ContactPoint* _points, int _count)
-		{
-			// 빠진 점이 남은 점들보다 이만큼 더 깊으면 버리지 않는다
-			constexpr Float32 DepthTolerance = 0.005f;
-
-			int chosen[4] = { 0, 1, 2, 3 };
-			if (_count > 4)
-			{
-				ChooseWidest(_points, _count, -1, chosen);
-
-				Float32 chosenDepth = 0.0f;
-				for (const int i : chosen)
-				{
-					chosenDepth = std::fmin(chosenDepth, _points[i].separation);
-				}
-				const int deepest = FindDeepest(_points, _count);
-				if (_points[deepest].separation < chosenDepth - DepthTolerance)
-				{
-					ChooseWidest(_points, _count, deepest, chosen);
-				}
-			}
-
-			_manifold.pointCount = static_cast<UInt32>(_count < 4 ? _count : 4);
-			for (UInt32 i = 0; i < _manifold.pointCount; ++i)
-			{
-				_manifold.points[i] = _points[chosen[i]];
-			}
 		}
 
 		Manifold MakeFaceContact(const Box& _a, const Box& _b, const Axis& _axis)
@@ -246,29 +109,30 @@ namespace Lucid
 			const Vector3 corners[4] = {
 				faceCenter - halfU - halfV, faceCenter + halfU - halfV, faceCenter + halfU + halfV, faceCenter - halfU + halfV };
 
-			ClipPolygon polygon;
+			ClipPoint buffers[2][MaxClipPoints];
+			int clippedCount = 4;
 			for (UInt32 i = 0; i < 4; ++i)
 			{
-				polygon.Add(ClipPoint{ corners[i], PackId(0, 0, i, 0), i });        // 자른 점은 마지막 칸이 4 이상이라 겹치지 않는다
+				buffers[0][i] = MakeClipPoint(corners[i], i);
 			}
 
 			for (UInt32 i = 0; i < 4; ++i)
 			{
 				const int side = (referenceAxis + 1 + static_cast<int>(i / 2)) % 3;
 				const Vector3 sideNormal = (i % 2 == 0) ? reference.axes[side] : reference.axes[side] * -1.0f;
-				polygon = Clip(polygon, sideNormal,
-					Vector3::Dot(reference.center, sideNormal) + reference.half[side] + ClipTolerance, i);
+				clippedCount = Clip(buffers[i % 2], clippedCount, sideNormal,
+					Vector3::Dot(reference.center, sideNormal) + reference.half[side] + ClipTolerance, i, buffers[(i + 1) % 2]);
 			}
 
 			const Float32 referenceSign = Vector3::Dot(reference.axes[referenceAxis], normal) > 0.0f ? 1.0f : -1.0f;
-			const UInt32 faceId = PackId(GetFaceNumber(referenceAxis, referenceSign) + (isReferenceA ? 0 : 8),
-				GetFaceNumber(incidentAxis, incidentSign), 0, 0);
+			const UInt32 faceId = PackFaceId(isReferenceA ? FeatureKind::FaceA : FeatureKind::FaceB,
+				GetFaceNumber(referenceAxis, referenceSign), GetFaceNumber(incidentAxis, incidentSign));
 
 			ContactPoint points[MaxClipPoints];
 			int count = 0;
-			for (int i = 0; i < polygon.count; ++i)
+			for (int i = 0; i < clippedCount; ++i)
 			{
-				const ClipPoint& clipped = polygon.points[i];
+				const ClipPoint& clipped = buffers[0][i];       // 네 번 잘랐으므로 처음 자리에 있다
 				const Float32 separation = Vector3::Dot(clipped.position - reference.center, normal) - reference.half[referenceAxis];
 				if (separation <= ContactMargin)
 				{
@@ -317,7 +181,7 @@ namespace Lucid
 
 			Manifold result;
 			result.normal = _axis.normal;
-			result.points[0] = ContactPoint{ (pointA + pointB) * 0.5f, _axis.separation, PackId(16, 0, edgeA, edgeB) };
+			result.points[0] = ContactPoint{ (pointA + pointB) * 0.5f, _axis.separation, PackEdgeId(edgeA, edgeB) };
 			result.pointCount = 1;
 			return result;
 		}

@@ -1,6 +1,5 @@
-#include <random>
-
 #include "Collide.h"
+#include "RandomShapes.h"
 #include "TestFramework.h"
 #include "TestHelpers.h"
 
@@ -13,64 +12,11 @@ namespace
 
 	Shape UnitBox() { return Shape::MakeBox(Vector3(0.5f, 0.5f, 0.5f)); }
 
-	Quaternion Turn(const Vector3& _axis, Float32 _degrees)
-	{
-		return Quaternion::FromAxisAngle(_axis, _degrees * Daydream::Math::DegToRad);
-	}
-
-	Float32 RandomRange(std::mt19937& _random, Float32 _min, Float32 _max)
-	{
-		return std::uniform_real_distribution<Float32>(_min, _max)(_random);
-	}
-
-	Vector3 RandomVector(std::mt19937& _random, Float32 _min, Float32 _max)
-	{
-		const Float32 x = RandomRange(_random, _min, _max);
-		const Float32 y = RandomRange(_random, _min, _max);
-		const Float32 z = RandomRange(_random, _min, _max);
-		return Vector3(x, y, z);
-	}
-
-	Quaternion RandomRotation(std::mt19937& _random)
-	{
-		return Turn(RandomVector(_random, -1.0f, 1.0f), RandomRange(_random, 0.0f, 360.0f));
-	}
-
-	Vector3 GetWorldSupport(const Shape& _shape, const Pose& _pose, const Vector3& _direction)
-	{
-		return _pose.TransformPoint(GetSupport(_shape, Quaternion::RotateVector(_pose.orientation.Conjugate(), _direction)));
-	}
-
-	// _direction에서 봤을 때 B가 A보다 얼마나 앞에 있는지. 음수면 겹쳐 보인다
-	Float32 GetSeparationAlong(const Shape& _a, const Pose& _poseA, const Shape& _b, const Pose& _poseB, const Vector3& _direction)
-	{
-		return Vector3::Dot(GetWorldSupport(_b, _poseB, _direction * -1.0f) - GetWorldSupport(_a, _poseA, _direction), _direction);
-	}
-
 	bool IsInsideBox(const Shape& _box, const Pose& _pose, const Vector3& _point, Float32 _margin)
 	{
 		const Vector3 local = Quaternion::RotateVector(_pose.orientation.Conjugate(), _point - _pose.position);
 		return std::abs(local.x) <= _box.halfExtents.x + _margin && std::abs(local.y) <= _box.halfExtents.y + _margin
 			&& std::abs(local.z) <= _box.halfExtents.z + _margin;
-	}
-
-	bool HasSameIds(const Manifold& _a, const Manifold& _b)
-	{
-		if (_a.pointCount != _b.pointCount)
-			return false;
-		for (UInt32 i = 0; i < _a.pointCount; ++i)
-			if (_a.points[i].featureId != _b.points[i].featureId)
-				return false;
-		return true;
-	}
-
-	bool HasUniqueIds(const Manifold& _manifold)
-	{
-		for (UInt32 i = 0; i < _manifold.pointCount; ++i)
-			for (UInt32 j = i + 1; j < _manifold.pointCount; ++j)
-				if (_manifold.points[i].featureId == _manifold.points[j].featureId)
-					return false;
-		return true;
 	}
 }
 
@@ -176,7 +122,7 @@ TEST(CollideBoxes, OverlappingPairsUseShallowestDirection)
 			++missing;
 			continue;
 		}
-		edgeContacts += (result.points[0].featureId >> 24) == 16 ? 1 : 0;
+		edgeContacts += (result.points[0].featureId >> 30) == 2 ? 1 : 0;
 		duplicateIds += HasUniqueIds(result) ? 0 : 1;
 
 		const Float32 depth = GetSeparationAlong(a, poseA, b, poseB, result.normal);
