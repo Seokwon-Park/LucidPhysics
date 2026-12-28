@@ -1,4 +1,6 @@
 #pragma once
+#include <cmath>
+
 #include "RigidBody.h"
 
 // 접촉과 조인트를 풀 때 함께 쓰는 계산. arm은 질량중심에서 힘이 닿는 점까지의 거리다
@@ -45,5 +47,14 @@ namespace Lucid
 		_a.angularCorrection -= Vector3::Cross(_armA, _impulse) * _a.inverseInertiaWorld;
 		_b.linearCorrection += _impulse * _b.inverseMass;
 		_b.angularCorrection += Vector3::Cross(_armB, _impulse) * _b.inverseInertiaWorld;
+	}
+
+	// 회전축 × 각도
+	[[nodiscard]] inline Vector3 GetTurnVector(const Quaternion& _turn)
+	{
+		// q와 -q는 같은 회전이다. 짧은 쪽으로 고른다
+		const Vector3 axis(_turn.x, _turn.y, _turn.z);
+		const Float32 length = axis.Length();
+		return length > 0.0f ? axis * (2.0f * std::atan2(_turn.w < 0.0f ? -length : length, std::abs(_turn.w)) / length) : Vector3();
 	}
 }

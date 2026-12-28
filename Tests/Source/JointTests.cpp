@@ -102,7 +102,7 @@ namespace
 
 	WorldDesc NoGravity()
 	{
-		WorldDesc desc;
+		WorldDesc desc = AlwaysAwake();
 		desc.gravity = Vector3();
 		return desc;
 	}
@@ -190,7 +190,7 @@ TEST(Joint, StopsOnlyTheForbiddenMotion)
 
 TEST(Joint, PendulumKeepsTime)
 {
-	World world;
+	World world(AlwaysAwake());
 	const BodyId anchor = AddAnchor(world);
 	const Float32 start = 10.0f * Daydream::Math::DegToRad;
 	const BodyId ball = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.05f), Vector3(std::sin(start), -std::cos(start), 0.0f));
@@ -223,7 +223,7 @@ TEST(Joint, PendulumKeepsTime)
 
 TEST(Joint, ChainKeepsLength)
 {
-	World world;
+	World world(AlwaysAwake());
 	const BodyId anchor = AddAnchor(world);
 	const auto link = Shape::MakeCapsule(0.2f, 0.05f);
 	DreamTL::Array<Link> links;
@@ -278,7 +278,7 @@ TEST(Joint, ChainKeepsLength)
 TEST(Joint, ChainHoldsHeavyBall)
 {
 	// 1.7kg짜리 고리 10개에 그 100배인 공을 매단다. 늘어나지만 끊어지거나 튀지 않아야 한다
-	World world;
+	World world(AlwaysAwake());
 	BodyId previous = AddAnchor(world);
 	DreamTL::Array<Link> links;
 	for (int i = 0; i < 10; ++i)
@@ -372,7 +372,7 @@ TEST(Joint, DoorStopsAtLimits)
 	{
 		for (const Float32 push : { 100.0f, -100.0f, 1000.0f, -5000.0f })
 		{
-			World world;
+			World world(AlwaysAwake());
 			const BodyId frame = AddAnchor(world);
 			const BodyId door = AddBody(world, BodyType::Dynamic, Shape::MakeBox(Vector3(0.45f, 1.0f, 0.03f)), Vector3(0.45f, 1.0f, 0.0f),
 				Quaternion(), 700.0f);
@@ -433,7 +433,7 @@ TEST(Joint, ForceExplainsMotion)
 	// 바디가 받은 운동량은 중력, 밖에서 준 힘, 조인트의 힘을 더한 것과 매 순간 같다
 	for (const JointType type : { JointType::Ball, JointType::Hinge, JointType::Distance, JointType::Fixed })
 	{
-		World world;
+		World world(AlwaysAwake());
 		const BodyId anchor = AddAnchor(world);
 		const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(Vector3(0.4f, 0.2f, 0.1f)), Vector3(0.6f, 0.0f, 0.0f));
 		JointDesc desc = MakeDesc(type, anchor, box, Vector3(), Z);
@@ -495,7 +495,7 @@ TEST(Joint, MotorLiftsOnlyWhatItCan)
 	// 옆으로 뻗은 1m 팔을 드는 데는 무게 × 0.5m의 토크가 든다
 	for (const Float32 strength : { 0.95f, 1.05f })
 	{
-		World world;
+		World world(AlwaysAwake());
 		const BodyId anchor = AddAnchor(world);
 		const BodyId arm = AddBody(world, BodyType::Dynamic, Shape::MakeBox(Vector3(0.5f, 0.05f, 0.05f)), Vector3(0.5f, 0.0f, 0.0f));
 		JointDesc desc = MakeDesc(JointType::Hinge, anchor, arm, Vector3(), Z);
@@ -509,7 +509,7 @@ TEST(Joint, MotorLiftsOnlyWhatItCan)
 
 TEST(Joint, DistanceIsRodNotRope)
 {
-	World world;
+	World world(AlwaysAwake());
 	const BodyId anchor = AddAnchor(world);
 	const BodyId ball = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.1f), Vector3(1.0f, 0.0f, 0.0f));
 	JointDesc desc = MakeDesc(JointType::Distance, anchor, ball, Vector3());
@@ -572,7 +572,7 @@ TEST(Joint, FixedBodiesMoveAsOne)
 	CHECK(world.GetAngularVelocity(a).Length() > 0.5f);
 
 	// 벽에 박은 선반은 처지지 않는다
-	World shelfWorld;
+	World shelfWorld(AlwaysAwake());
 	const BodyId wall = AddAnchor(shelfWorld);
 	const BodyId shelf = AddBody(shelfWorld, BodyType::Dynamic, Shape::MakeBox(Vector3(0.5f, 0.05f, 0.3f)), Vector3(0.5f, 0.0f, 0.0f));
 	(void)shelfWorld.CreateJoint(MakeDesc(JointType::Fixed, wall, shelf, Vector3()));
@@ -598,7 +598,7 @@ TEST(Joint, SpringBouncesAtFrequency)
 		{
 			for (const Float32 time : { 1.0f / 60.0f, 1.0f / 144.0f })
 			{
-				World world;
+				World world(AlwaysAwake());
 				const BodyId anchor = AddAnchor(world);
 				const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(Vector3(0.2f, 0.2f, 0.2f)), Vector3(0.0f, -1.0f, 0.0f),
 					Quaternion(), density);
@@ -667,7 +667,7 @@ TEST(Joint, SpringTwistsAtFrequency)
 
 TEST(Joint, StiffSpringDoesNotExplode)
 {
-	World world;
+	World world(AlwaysAwake());
 	const BodyId anchor = AddAnchor(world);
 	const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(Vector3(0.2f, 0.2f, 0.2f)), Vector3(1.0f, 0.0f, 0.0f));
 	JointDesc desc = MakeDesc(JointType::Fixed, anchor, box, Vector3());
@@ -725,7 +725,7 @@ TEST(Joint, JoinedBodiesPassThroughEachOther)
 
 TEST(Joint, CreateAndDestroy)
 {
-	World world;
+	World world(AlwaysAwake());
 	const BodyId floor = AddAnchor(world);
 	const BodyId wall = AddAnchor(world);
 	const BodyId a = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.5f), Vector3());
@@ -764,7 +764,7 @@ TEST(Joint, CreateAndDestroy)
 TEST(Joint, AnchorStaysWhenMassChanges)
 {
 	// 모양을 더 붙이면 질량중심이 옮겨 가지만 이은 점은 바디의 같은 자리에 있어야 한다
-	World world;
+	World world(AlwaysAwake());
 	const BodyId anchor = AddAnchor(world);
 	const BodyId body = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.2f), Vector3(0.0f, -1.0f, 0.0f));
 	const JointDesc desc = MakeDesc(JointType::Ball, anchor, body, Vector3());
@@ -786,7 +786,7 @@ TEST(Joint, AnchorStaysWhenMassChanges)
 TEST(Joint, BridgeCarriesBoxes)
 {
 	// 판자 12장을 경첩으로 이은 다리를 조금 늘어뜨리고 상자를 올린다. 조인트와 접촉을 함께 풀어야 버틴다
-	World world;
+	World world(AlwaysAwake());
 	const BodyId left = AddAnchor(world);
 	const BodyId right = AddAnchor(world);
 	const auto addDamped = [&](const Vector3& _halfExtents, const Vector3& _position)

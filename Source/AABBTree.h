@@ -24,22 +24,15 @@ namespace Lucid
 		template<typename Function>
 		void Query(const AABB& _box, Function&& _function) const
 		{
-			// 왼쪽으로 내려가고, 끝나면 부모를 따라 올라와 오른쪽으로 간다. 방문할 마디를 따로 쌓아 두지 않아도 된다
-			UInt32 index = root;
-			while (index != None)
-			{
-				const Node& node = nodes[index];
-				if (Overlaps(node.box, _box))
-				{
-					if (!node.IsLeaf())
-					{
-						index = node.children[0];
-						continue;
-					}
-					_function(node.value);
-				}
-				index = FindNextBranch(index);
-			}
+			Visit([&](const AABB& _nodeBox) { return Overlaps(_nodeBox, _box); }, _function);
+		}
+
+		// _path가 _maxDistance 안에 지나가는 잎마다 _function(값)을 부른다
+		// 도는 중에 _maxDistance를 줄이면 그보다 먼 마디는 건너뛴다. 0보다 작으면 바로 끝난다
+		template<typename Function>
+		void Cast(const BoxPath& _path, const Float32& _maxDistance, Function&& _function) const
+		{
+			Visit([&](const AABB& _nodeBox) { return Reaches(_path, _nodeBox, _maxDistance); }, _function);
 		}
 
 		[[nodiscard]] UInt32 GetHeight() const;                 // 잎 하나면 0. 비어 있어도 0
@@ -57,6 +50,28 @@ namespace Lucid
 
 			[[nodiscard]] bool IsLeaf() const { return children[0] == None; }
 		};
+
+		// _isNeeded(상자)가 false면 그 안은 보지 않는다
+		template<typename Predicate, typename Function>
+		void Visit(Predicate&& _isNeeded, Function&& _function) const
+		{
+			// 왼쪽으로 내려가고, 끝나면 부모를 따라 올라와 오른쪽으로 간다. 방문할 마디를 따로 쌓아 두지 않아도 된다
+			UInt32 index = root;
+			while (index != None)
+			{
+				const Node& node = nodes[index];
+				if (_isNeeded(node.box))
+				{
+					if (!node.IsLeaf())
+					{
+						index = node.children[0];
+						continue;
+					}
+					_function(node.value);
+				}
+				index = FindNextBranch(index);
+			}
+		}
 
 		[[nodiscard]] UInt32 AllocateNode();                    // nodes의 주소가 바뀔 수 있다. 참조를 들고 부르지 말 것
 		void FreeNode(UInt32 _index);

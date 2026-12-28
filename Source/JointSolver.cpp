@@ -67,14 +67,6 @@ namespace Lucid
 			return _b.orientation * (_a.orientation * _joint.startRotation).Conjugate();
 		}
 
-		Vector3 GetTurnVector(const Quaternion& _turn)
-		{
-			// q와 -q는 같은 회전이다. 짧은 쪽으로 고른다
-			const Vector3 axis(_turn.x, _turn.y, _turn.z);
-			const Float32 length = axis.Length();
-			return length > 0.0f ? axis * (2.0f * std::atan2(_turn.w < 0.0f ? -length : length, std::abs(_turn.w)) / length) : Vector3();
-		}
-
 		Vector3 GetArm(const RigidBody& _body, const Vector3& _localAnchor)
 		{
 			return Quaternion::RotateVector(_body.orientation, _localAnchor - _body.massData.localCenter);

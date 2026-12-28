@@ -22,6 +22,7 @@ namespace Lucid
 	void ContactSolver::Clear()
 	{
 		constraints.Clear();
+		isReversed = false;
 	}
 
 	void ContactSolver::Add(Manifold& _manifold, RigidBody& _a, RigidBody& _b, Float32 _friction, Float32 _restitution)
@@ -81,12 +82,15 @@ namespace Lucid
 		}
 	}
 
+	// 한 방향으로만 풀면 탑의 한쪽 끝은 늘 덜 풀린 채로 남아 탑이 흔들린다. 번갈아 풀면 같은 계산량으로 훨씬 고르게 풀린다
 	void ContactSolver::SolveVelocities()
 	{
-		for (Constraint& constraint : constraints)
+		const UInt32 count = static_cast<UInt32>(constraints.Size());
+		for (UInt32 i = 0; i < count; ++i)
 		{
-			SolveVelocity(constraint);
+			SolveVelocity(constraints[isReversed ? count - 1 - i : i]);
 		}
+		isReversed = !isReversed;
 	}
 
 	bool ContactSolver::StartBounces()

@@ -58,7 +58,7 @@ namespace
 
 TEST(Stacking, TumblingBoxComesToRest)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 3.0f, 0.0f), {}, TiltedRotation());
 	StepSeconds(world, 6.0f);
@@ -74,7 +74,7 @@ TEST(Stacking, TumblingBoxComesToRest)
 
 TEST(Stacking, FloorCarriesWeight)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 0.5f, 0.0f));
 	StepSeconds(world, 2.0f);
@@ -95,7 +95,7 @@ TEST(Stacking, FrictionHoldsOrSlidesOnSlope)
 	const Vector3 normal = Quaternion::RotateVector(slope, Up);
 	for (const Float32 friction : { 1.0f, 0.65f, 0.3f, 0.0f })
 	{
-		World world;
+		World world(AlwaysAwake());
 		(void)AddBody(world, BodyType::Static, Shape::MakeBox(Vector3(50.0f, 1.0f, 5.0f)), normal * -1.0f, { friction }, slope);
 		const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), normal * 0.5f, { friction }, slope);
 		StepSeconds(world, 0.5f);
@@ -119,7 +119,7 @@ TEST(Stacking, BallBounces)
 {
 	for (const Float32 restitution : { 0.0f, 0.5f, 1.0f })
 	{
-		World world;
+		World world(AlwaysAwake());
 		(void)AddFloor(world);
 		const BodyId ball = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.5f), Vector3(0.0f, 5.5f, 0.0f), { 0.6f, restitution });
 		StepSeconds(world, 1.1f);       // 바닥에 닿는 것은 1.01초쯤
@@ -151,7 +151,7 @@ TEST(Stacking, BallBounces)
 // 다 튀는 공도 살짝 놓으면 튀지 않고 멈춘다
 TEST(Stacking, SlowHitDoesNotBounce)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	const BodyId ball = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.5f), Vector3(0.0f, 0.53f, 0.0f), { 0.6f, 1.0f });
 	StepSeconds(world, 1.0f);
@@ -162,7 +162,7 @@ TEST(Stacking, SlowHitDoesNotBounce)
 // 닿기 직전에 접촉을 찾았으면 그 Step에서 파고들지 않고 표면에 딱 멈춘다
 TEST(Stacking, ApproachStopsAtSurface)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	const BodyId ball = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.5f), Vector3(0.0f, 0.515f, 0.0f));
 	world.SetLinearVelocity(ball, Vector3(0.0f, -4.0f, 0.0f));
@@ -173,7 +173,7 @@ TEST(Stacking, ApproachStopsAtSurface)
 // 한쪽만 거칠면 두 값의 곱의 제곱근인 0.3으로 미끄러진다
 TEST(Stacking, FrictionMixesBothSides)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world, { 0.9f });
 	const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 0.5f, 0.0f), { 0.1f });
 	StepSeconds(world, 0.5f);
@@ -185,7 +185,7 @@ TEST(Stacking, FrictionMixesBothSides)
 // 바깥에서 주는 힘이 없으면 부딪혀도 운동량과 각운동량의 합은 그대로다
 TEST(Stacking, CollisionKeepsMomentum)
 {
-	WorldDesc desc;
+	WorldDesc desc = AlwaysAwake();
 	desc.gravity = Vector3();
 	World world(desc);
 	BodyId bodies[2];
@@ -238,7 +238,7 @@ TEST(Stacking, CollisionKeepsMomentum)
 // 바닥에 반쯤 파묻힌 채 만들어도 튀어 오르지 않고 올라온다
 TEST(Stacking, BuriedBoxRisesWithoutPopping)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 0.1f, 0.0f));
 	Float32 highest = 0.0f;
@@ -256,7 +256,7 @@ TEST(Stacking, BuriedBoxRisesWithoutPopping)
 
 TEST(Stacking, MovingPlatformCarriesBox)
 {
-	World world;
+	World world(AlwaysAwake());
 	const BodyId platform = AddBody(world, BodyType::Kinematic, Shape::MakeBox(Vector3(5.0f, 0.5f, 5.0f)), Vector3(0.0f, -0.5f, 0.0f));
 	const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 0.5f, 0.0f));
 	world.SetLinearVelocity(platform, Vector3(1.0f, 0.0f, 0.0f));
@@ -266,7 +266,7 @@ TEST(Stacking, MovingPlatformCarriesBox)
 
 TEST(Stacking, TowerOfTenStandsForOneMinute)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	BodyId boxes[10];
 	for (int i = 0; i < 10; ++i)
@@ -296,7 +296,7 @@ TEST(Stacking, TowerOfTenStandsForOneMinute)
 TEST(Stacking, PyramidStands)
 {
 	constexpr int Base = 20;
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	DreamTL::Array<BodyId> boxes;
 	DreamTL::Array<Vector3> starts;
@@ -323,7 +323,7 @@ TEST(Stacking, PyramidStands)
 
 TEST(Stacking, HeavyBoxOnLightBox)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	const BodyId light = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 0.5f, 0.0f), {}, Quaternion(), 100.0f);
 	const BodyId heavy = AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 1.5f, 0.0f), {}, Quaternion(), 1000.0f);
@@ -337,7 +337,7 @@ TEST(Stacking, SameInputGivesSameResult)
 	Vector3 positions[2][5];
 	for (auto& run : positions)
 	{
-		World world;
+		World world(AlwaysAwake());
 		(void)AddFloor(world);
 		BodyId boxes[5];
 		for (int i = 0; i < 5; ++i)
@@ -357,7 +357,7 @@ TEST(Stacking, CapsuleLiesStill)
 	for (const Float32 halfHeight : { 0.3f, 1.0f })
 		for (const Float32 tilt : { 0.0f, 10.0f })
 		{
-			World world;
+			World world(AlwaysAwake());
 			(void)AddBody(world, BodyType::Static, Shape::MakeBox(HalfBox), Vector3(0.0f, -0.5f, 0.0f));
 			const BodyId capsule = AddBody(world, BodyType::Dynamic, Shape::MakeCapsule(halfHeight, 0.2f),
 				Vector3(0.0f, 0.4f, 0.0f), {}, Turn(forward, 90.0f + tilt));
@@ -387,7 +387,7 @@ TEST(Stacking, HullsRestOnTower)
 	const Quaternion rotations[] = { Quaternion(), faceDown, Quaternion(), Quaternion() };
 	for (int k = 0; k < 4; ++k)
 	{
-		World world;
+		World world(AlwaysAwake());
 		(void)AddFloor(world);
 		for (int i = 0; i < 5; ++i)
 			(void)AddBody(world, BodyType::Dynamic, Shape::MakeBox(HalfBox), Vector3(0.0f, 0.5f + i, 0.0f));
@@ -405,7 +405,7 @@ TEST(Stacking, HullsRestOnTower)
 TEST(Stacking, HullTowerStands)
 {
 	const Shape shape = Shape::MakeHull(BuildConvexHull(BoxVertices(HalfBox), BoxFaces()));
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	BodyId boxes[10];
 	for (int i = 0; i < 10; ++i)
@@ -419,7 +419,7 @@ TEST(Stacking, HullTowerStands)
 // 공이 다면체의 윗면을 굴러 모서리를 넘어 떨어진다. 넘는 동안 튀거나 걸리지 않는다
 TEST(Stacking, BallRollsOffHullEdge)
 {
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	(void)AddBody(world, BodyType::Static, Shape::MakeHull(MakePrism(8, 1.0f, 0.5f)), Vector3(0.0f, 0.5f, 0.0f));
 	const BodyId ball = AddBody(world, BodyType::Dynamic, Shape::MakeSphere(0.3f), Vector3(0.0f, 1.3f, 0.0f));
@@ -443,7 +443,7 @@ TEST(Stacking, BallRollsOffHullEdge)
 TEST(Stacking, MixedPileSettles)
 {
 	std::mt19937 random(21);
-	World world;
+	World world(AlwaysAwake());
 	(void)AddFloor(world);
 	for (int i = 0; i < 4; ++i)
 	{

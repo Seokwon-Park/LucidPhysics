@@ -13,4 +13,7 @@ namespace Lucid
 	// 두 뼈대 사이의 거리. 반지름은 부르는 쪽이 뺀다 (Shape.h)
 	// _bInA는 A의 좌표로 적은 B의 자세
 	[[nodiscard]] GjkResult GjkDistance(const Shape& _a, const Shape& _b, const Pose& _bInA);
+
+	// 반지름까지 셈해서 닿거나 겹쳤는지
+	[[nodiscard]] bool AreOverlapping(const Shape& _a, const Pose& _poseA, const Shape& _b, const Pose& _poseB);
 }

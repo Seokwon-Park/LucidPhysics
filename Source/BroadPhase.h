@@ -30,6 +30,27 @@ namespace Lucid
 		// 같은 바디에 붙었거나 둘 다 Dynamic이 아니면 넣지 않는다
 		[[nodiscard]] const DreamTL::Array<ShapePair>& UpdatePairs();
 
+		// 모양의 번호를 받는 _function을 부른다. 규칙은 AABBTree의 Query, Cast와 같다
+		template<typename Function>
+		void QueryStatic(const AABB& _box, Function&& _function) const
+		{
+			staticTree.Query(_box, [&](UInt32 _index) { _function(proxies[_index].id); });
+		}
+
+		template<typename Function>
+		void QueryMoving(const AABB& _box, Function&& _function) const
+		{
+			movingTree.Query(_box, [&](UInt32 _index) { _function(proxies[_index].id); });
+		}
+
+		template<typename Function>
+		void Cast(const BoxPath& _path, const Float32& _maxDistance, Function&& _function) const
+		{
+			const auto call = [&](UInt32 _index) { _function(proxies[_index].id); };
+			staticTree.Cast(_path, _maxDistance, call);
+			movingTree.Cast(_path, _maxDistance, call);
+		}
+
 		[[nodiscard]] const AABBTree& GetStaticTree() const { return staticTree; }
 		[[nodiscard]] const AABBTree& GetMovingTree() const { return movingTree; }
 

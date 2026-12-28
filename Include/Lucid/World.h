@@ -5,6 +5,7 @@
 #include "Contact.h"
 #include "Joint.h"
 #include "Mass.h"
+#include "Query.h"
 #include "Shape.h"
 #include "Types.h"
 
@@ -27,6 +28,8 @@ namespace Lucid
 		Float32 linearDamping = 0.0f;           // 1초에 줄어드는 정도. 0이면 줄지 않는다
 		Float32 angularDamping = 0.05f;
 		Float32 gravityScale = 1.0f;
+		bool allowSleep = true;                 // false면 닿거나 이어진 바디들도 함께 깨어 있는다
+		bool isBullet = false;                  // 빨라도 Static은 원래 뚫지 않는다. true면 움직이는 바디도 뚫지 않는다
 		bool enableGyroscopic = false;          // 길쭉하거나 납작한 물체가 돌다가 뒤집히는 움직임까지 계산한다
 		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다. 엔진이 엔티티 번호 등을 넣는다
 	};
@@ -38,6 +41,14 @@ namespace Lucid
 		Float32 density = 1000.0f;              // kg/m³. 0이면 바디의 질량에 더하지 않는다
 		Float32 friction = 0.6f;                // 닿은 두 값을 곱해 제곱근을 쓴다. 0이면 미끄러진다
 		Float32 restitution = 0.0f;             // 튀는 정도, 0~1. 닿은 두 값 중 큰 것을 쓴다
+
+		// 서로의 maskBits에 상대의 categoryBits가 있어야 부딪힌다
+		UInt32 categoryBits = 1;
+		UInt32 maskBits = ~0u;
+
+		// 밀지 않고 겹친 것만 알려 준다 (GetContactEvents). 바디의 질량에 더하지 않는다
+		// 센서끼리는 찾지 않고, 둘 중 하나는 Dynamic에 붙어 있어야 한다. 한 Step에 지나쳐 버린 것은 놓친다
+		bool isSensor = false;
 		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다
 	};
 
@@ -50,6 +61,9 @@ namespace Lucid
 		UInt32 substeps = 4;                    // Step 하나를 이만큼 나눠 푼다. 접촉은 나누기 전에 한 번만 찾는다
 		UInt32 velocityIterations = 3;
 		UInt32 positionIterations = 1;          // 파고든 것을 밀어내는 반복
+
+		bool enableSleep = true;                // 멈춘 물체는 깨울 일이 생길 때까지 계산하지 않는다
+		bool enableContinuous = true;           // 빠른 물체가 얇은 벽을 건너뛰지 않게 한다
 	};
 
 	// 강체를 가지고 있고, 정해진 시간만큼 한 번에 움직인다
@@ -96,12 +110,37 @@ namespace Lucid
 		// 지난 Step에서 이은 점을 붙들고 있으려고 B를 민 힘. 월드 좌표, N. A는 반대로 밀렸다
 		[[nodiscard]] Vector3 GetJointForce(JointId _id) const;
 
+		// 닿거나 조인트로 이어진 Dynamic들은 모두 0.5초 동안 거의 멈춰 있으면 함께 잠든다. 하나가 깨면 모두 깬다
+		// 힘이나 속도를 주거나, 옮기거나, 모양과 조인트를 바꾸거나, 움직이는 것이 닿으면 저절로 깬다
+		void WakeUp(BodyId _id);
+		[[nodiscard]] bool IsAwake(BodyId _id) const;                   // Dynamic이 아니면 늘 false
+		[[nodiscard]] UInt32 GetAwakeBodyCount() const;
+
 		// _deltaTime은 매번 같은 값이어야 한다. 프레임 시간을 그대로 넣지 말 것
 		void Step(Float32 _deltaTime);
 
 		// 지난 Step이 시작할 때의 자세에서 닿았거나 닿기 직전인 모양들. 충격량은 그 Step에서 준 것이다
+		// 잠든 바디의 접촉은 잠들 때의 것이 그대로 남아 있다
 		// 둘 다 Dynamic이 아니거나 같은 바디에 붙은 모양끼리는 찾지 않는다. 조인트로 이은 바디끼리도 collideConnected가 아니면 마찬가지다
 		[[nodiscard]] const DreamTL::Array<Contact>& GetContacts() const;
+
+		// 지난 Step에 닿거나 떨어진 것. 다음 Step까지 유효하므로 읽는 동안 바디를 지워도 된다
+		// 바디나 모양을 지워서 떨어진 것은 다음 Step에 End로 나온다. 이때 지운 쪽의 번호는 이미 유효하지 않다
+		[[nodiscard]] const DreamTL::Array<ContactEvent>& GetContactEvents() const;
+
+		// 아래 질의들은 지금 자세에서 찾고 아무것도 바꾸지 않는다. World를 바꾸는 함수와 겹치지만 않으면 여러 스레드에서 불러도 된다
+		// 광선이 모양 안에서 시작하면 그 모양은 맞지 않는다. 자기 몸 안에서 쏴도 자기가 맞지 않는다
+
+		[[nodiscard]] bool RayCastClosest(const Ray& _ray, RayHit& _outHit, const QueryFilter& _filter = {}) const;
+		[[nodiscard]] bool RayCastAny(const Ray& _ray, const QueryFilter& _filter = {}) const;                  // 있는지만 본다. 더 빠르다
+		void RayCastAll(const Ray& _ray, DreamTL::Array<RayHit>& _outHits, const QueryFilter& _filter = {}) const;      // 가까운 순서
+
+		// 모양을 _ray를 따라 돌리지 않고 밀었을 때 처음 닿는 것. 1mm 앞에서 멈춘다
+		// 처음부터 닿아 있으면 그쪽으로 파고드는 방향일 때만 거리 0으로 맞는다. 바닥에 선 채로 옆으로 미는 것은 막히지 않는다
+		[[nodiscard]] bool CastShape(const Shape& _shape, const Quaternion& _orientation, const Ray& _ray, RayHit& _outHit,
+			const QueryFilter& _filter = {}) const;
+
+		void OverlapShape(const Shape& _shape, const Pose& _pose, DreamTL::Array<ShapeId>& _outShapes, const QueryFilter& _filter = {}) const;
 
 		// 모양에서 계산한 질량 대신 쓴다. 바디 원점과 방향은 그대로다. 모양을 붙이거나 떼면 다시 계산한 값으로 돌아간다
 		// Dynamic이 아니면 질량중심만 쓰인다

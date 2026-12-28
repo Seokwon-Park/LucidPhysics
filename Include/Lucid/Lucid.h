@@ -6,6 +6,7 @@
 #include "Joint.h"
 #include "Mass.h"
 #include "Pose.h"
+#include "Query.h"
 #include "Shape.h"
 #include "Types.h"
 #include "World.h"

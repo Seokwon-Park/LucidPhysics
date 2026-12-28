@@ -248,4 +248,9 @@ namespace Lucid
 		}
 		return result;
 	}
+
+	bool AreOverlapping(const Shape& _a, const Pose& _poseA, const Shape& _b, const Pose& _poseB)
+	{
+		return GjkDistance(_a, _b, _poseA.InverseTransformPose(_poseB)).distance <= _a.radius + _b.radius;
+	}
 }

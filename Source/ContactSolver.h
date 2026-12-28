@@ -80,5 +80,6 @@ namespace Lucid
 
 	private:
 		DreamTL::Array<Constraint> constraints;
+		bool isReversed = false;
 	};
 }

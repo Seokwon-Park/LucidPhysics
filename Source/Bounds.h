@@ -43,4 +43,39 @@ namespace Lucid
 		const Float32 z = _box.max.z - _box.min.z;
 		return x * y + y * z + z * x;
 	}
+
+	// 곧게 나아가는 상자. _extent가 0이면 광선이다
+	struct BoxPath
+	{
+		Vector3 origin;                 // 상자의 가운데
+		Vector3 inverseDirection;       // 길이 1인 방향의 축마다의 역수
+		Vector3 extent;
+
+		BoxPath(const Vector3& _origin, const Vector3& _direction, const Vector3& _extent = Vector3())
+			: origin(_origin), extent(_extent)
+		{
+			// 0으로 나누면 경계에 딱 걸쳤을 때 0 × 무한대가 된다. 아주 큰 수로 대신한다
+			for (int i = 0; i < 3; ++i)
+			{
+				inverseDirection[i] = _direction[i] > 1e-20f || _direction[i] < -1e-20f ? 1.0f / _direction[i] : 1e20f;
+			}
+		}
+	};
+
+	// 축마다 상자의 두 면 사이에 있는 구간을 구하고, 세 구간이 겹치는지 본다 (Slab Test)
+	[[nodiscard]] inline bool Reaches(const BoxPath& _path, const AABB& _box, Float32 _maxDistance)
+	{
+		Float32 enter = 0.0f;
+		Float32 exit = _maxDistance;
+		for (int i = 0; i < 3; ++i)
+		{
+			const Float32 a = (_box.min[i] - _path.extent[i] - _path.origin[i]) * _path.inverseDirection[i];
+			const Float32 b = (_box.max[i] + _path.extent[i] - _path.origin[i]) * _path.inverseDirection[i];
+			const Float32 entry = a < b ? a : b;
+			const Float32 leave = a < b ? b : a;
+			enter = entry > enter ? entry : enter;
+			exit = leave < exit ? leave : exit;
+		}
+		return enter <= exit;
+	}
 }

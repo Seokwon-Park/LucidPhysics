@@ -10,7 +10,11 @@ namespace Lucid
 	{
 		BodyType type = BodyType::Dynamic;
 		bool enableGyroscopic = false;
-		bool hasMoved = true;           // 접촉을 찾은 뒤로 자세가 바뀌었을 수 있다
+		bool allowSleep = true;
+		bool isBullet = false;
+		bool isAwake = false;           // Dynamic만
+		bool isActive = false;          // 이번 Step에 움직이거나 옮겨졌다. 둘 다 아닌 쌍은 볼 필요가 없다
+		bool hasMoved = true;           // 지난 Step이 시작한 뒤로 자세가 바뀌었을 수 있다
 
 		Vector3 centerOfMass;           // 월드 좌표. 바디 원점이 아니라 이 점을 움직인다
 		Quaternion orientation;
@@ -22,6 +26,12 @@ namespace Lucid
 		// 파고든 것을 밀어내는 속도. 이번 Step의 위치에만 쓰고 버린다 (ContactSolver.h)
 		Vector3 linearCorrection;
 		Vector3 angularCorrection;
+
+		Vector3 startCenter;            // Step이 시작할 때의 centerOfMass와 orientation
+		Quaternion startOrientation;
+
+		Float32 sleepTime = 0.0f;       // 거의 멈춰 있은 시간
+		BodyId nextInIsland;            // 함께 잠든 바디들을 고리로 잇는다. 깨어 있으면 비어 있다
 
 		MassData massData;
 		Float32 inverseMass = 0.0f;

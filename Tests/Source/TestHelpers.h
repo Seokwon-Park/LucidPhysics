@@ -24,6 +24,14 @@ namespace Lucid::Test
 		return true;
 	}
 
+	// 오래 버티는지 보는 테스트는 재우지 않는다. 잠들면 흔들리던 것도 멈춰 버린다
+	inline WorldDesc AlwaysAwake()
+	{
+		WorldDesc desc;
+		desc.enableSleep = false;
+		return desc;
+	}
+
 	// 어느 축과도 나란하지 않은 회전. 90도 회전은 곱하는 순서가 틀려도 맞는 답이 나올 수 있다
 	inline Quaternion TiltedRotation()
 	{

@@ -31,5 +31,27 @@ namespace Lucid
 		ShapeId shapeA;
 		ShapeId shapeB;
 		Manifold manifold;
+
+		// 닿기 직전의 점도 들어 있으므로 접촉이 있다고 닿은 것은 아니다. 서로 민 적이 있으면 떨어질 때까지 true
+		bool isTouching = false;
+		Float32 approachSpeed = 0.0f;   // 닿을 때 서로 다가오던 속도, m/s
+	};
+
+	enum class ContactEventType : UInt8
+	{
+		Begin,
+		End,
+		SensorBegin,                    // 센서에 들어왔다. shapeA가 센서다
+		SensorEnd,
+	};
+
+	struct ContactEvent
+	{
+		ContactEventType type = ContactEventType::Begin;
+		ShapeId shapeA;
+		ShapeId shapeB;
+		BodyId bodyA;
+		BodyId bodyB;
+		Float32 approachSpeed = 0.0f;   // Begin만
 	};
 }

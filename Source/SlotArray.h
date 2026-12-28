@@ -63,6 +63,7 @@ namespace Lucid
 		}
 
 		[[nodiscard]] UInt32 GetCount() const { return count; }
+		[[nodiscard]] UInt32 GetSlotCount() const { return static_cast<UInt32>(slots.Size()); }        // 자리 번호는 이보다 작다
 
 		// 자리 순서대로 _function(번호, 값)을 부른다. 도는 중에 추가하거나 지우지 말 것
 		template<typename Function>
