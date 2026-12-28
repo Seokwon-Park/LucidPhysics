@@ -211,7 +211,7 @@ TEST(Stacking, CollisionKeepsMomentum)
 		for (const BodyId id : bodies)
 		{
 			const MassData& mass = world.GetMassData(id);
-			const Matrix3 rotation = Matrix3::Rotation(world.GetOrientation(id));
+			const Matrix3x3 rotation = Matrix3x3::CreateRotation(world.GetOrientation(id));
 			const Vector3 p = world.GetLinearVelocity(id) * mass.mass;
 			linear += p;
 			_outAngular += Vector3::Cross(world.GetCenterOfMass(id), p)

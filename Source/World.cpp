@@ -7,6 +7,7 @@
 #include "BroadPhase.h"
 #include "Collide.h"
 #include "ContactSolver.h"
+#include "JointSolver.h"
 #include "RigidBody.h"
 #include "SlotArray.h"
 
@@ -51,12 +52,15 @@ namespace Lucid
 		WorldDesc settings;
 		SlotArray<RigidBody, BodyId> bodies;
 		SlotArray<AttachedShape, ShapeId> shapes;
+		SlotArray<Joint, JointId> joints;
 		BroadPhase broadPhase{ ContactMargin };
 		DreamTL::Array<Contact> contacts;
+		Float32 lastDeltaTime = 0.0f;
 
 		// 아래는 Step 안에서만 쓴다. 매번 할당하지 않으려고 남겨 둔다
 		DreamTL::Array<Contact> previousContacts;
-		ContactSolver solver;
+		ContactSolver contactSolver;
+		JointSolver jointSolver;
 
 		[[nodiscard]] Pose GetWorldPose(const AttachedShape& _shape)
 		{
@@ -84,6 +88,20 @@ namespace Lucid
 			});
 		}
 
+		// 서로 부딪히지 않기로 하고 이은 바디인지
+		[[nodiscard]] bool AreJoined(BodyId _a, BodyId _b)
+		{
+			for (const JointId id : bodies.Get(_a).joints)
+			{
+				const JointDesc& joint = joints.Get(id).settings;
+				if (!joint.collideConnected && (joint.bodyA == _b || joint.bodyB == _b))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
 		// 쌍이 자리 번호 순서로 나오므로 같은 상황이면 접촉의 순서도 같다
 		void FindContacts(Float32 _deltaTime)
 		{
@@ -95,7 +113,7 @@ namespace Lucid
 			{
 				const AttachedShape& a = shapes.Get(pair.a);
 				const AttachedShape& b = shapes.Get(pair.b);
-				if (!Overlaps(Expand(a.box, ContactMargin), b.box))
+				if (!Overlaps(Expand(a.box, ContactMargin), b.box) || AreJoined(a.body, b.body))
 				{
 					continue;
 				}
@@ -126,15 +144,51 @@ namespace Lucid
 			}
 		}
 
-		void PrepareSolver()
+		void PrepareSolvers()
 		{
-			solver.Clear();
+			jointSolver.Clear();
+			joints.ForEach([&](JointId, Joint& _joint)
+			{
+				jointSolver.Add(_joint, bodies.Get(_joint.settings.bodyA), bodies.Get(_joint.settings.bodyB));
+			});
+
+			contactSolver.Clear();
 			for (Contact& contact : contacts)
 			{
 				const AttachedShape& a = shapes.Get(contact.shapeA);
 				const AttachedShape& b = shapes.Get(contact.shapeB);
-				solver.Add(contact.manifold, bodies.Get(a.body), bodies.Get(b.body),
+				contactSolver.Add(contact.manifold, bodies.Get(a.body), bodies.Get(b.body),
 					std::sqrt(a.desc.friction * b.desc.friction), std::fmax(a.desc.restitution, b.desc.restitution));
+			}
+		}
+
+		// 조인트를 먼저 푼다. 뒤에 푼 것이 더 정확한데, 살짝 벌어지는 것보다 파고드는 것이 더 나쁘다
+		void SolveConstraints()
+		{
+			jointSolver.WarmStart();
+			contactSolver.WarmStart();
+			SolveVelocities();
+			if (contactSolver.StartBounces())
+			{
+				SolveVelocities();
+			}
+
+			contactSolver.StartCorrections();
+			for (UInt32 i = 0; i < settings.positionIterations; ++i)
+			{
+				jointSolver.SolveCorrections();
+				contactSolver.SolveCorrections();
+			}
+			jointSolver.AddTotals();
+			contactSolver.AddTotals();
+		}
+
+		void SolveVelocities()
+		{
+			for (UInt32 i = 0; i < settings.velocityIterations; ++i)
+			{
+				jointSolver.SolveVelocities();
+				contactSolver.SolveVelocities();
 			}
 		}
 
@@ -205,6 +259,10 @@ namespace Lucid
 			return false;
 		}
 
+		while (!state->bodies.Get(_id).joints.IsEmpty())
+		{
+			(void)DestroyJoint(state->bodies.Get(_id).joints.Last());
+		}
 		for (const ShapeId shape : state->bodies.Get(_id).shapes)
 		{
 			state->DetachShape(shape);
@@ -282,26 +340,95 @@ namespace Lucid
 		return state->shapes.Get(_id).desc.userData;
 	}
 
+	JointId World::CreateJoint(const JointDesc& _desc)
+	{
+		LUCID_ASSERT(_desc.type != JointType::Hinge || _desc.axis.Length() > 0.0f);
+		LUCID_ASSERT(!_desc.enableLimit
+			|| (_desc.lowerAngle <= _desc.upperAngle && _desc.upperAngle - _desc.lowerAngle <= 2.0f * Daydream::Math::PI));
+		LUCID_ASSERT(_desc.maxMotorTorque >= 0.0f && _desc.frequency >= 0.0f && _desc.dampingRatio >= 0.0f);
+
+		RigidBody& a = state->bodies.Get(_desc.bodyA);
+		RigidBody& b = state->bodies.Get(_desc.bodyB);
+		if (_desc.bodyA == _desc.bodyB || (a.type != BodyType::Dynamic && b.type != BodyType::Dynamic))
+		{
+			return JointId();
+		}
+
+		const JointId id = state->joints.Add(MakeJoint(_desc, a, b));
+		a.joints.Add(id);
+		b.joints.Add(id);
+		return id;
+	}
+
+	bool World::DestroyJoint(JointId _id)
+	{
+		if (!IsValid(_id))
+		{
+			return false;
+		}
+
+		const JointDesc& settings = state->joints.Get(_id).settings;
+		for (const BodyId body : { settings.bodyA, settings.bodyB })
+		{
+			DreamTL::Array<JointId>& joints = state->bodies.Get(body).joints;
+			joints.RemoveAt(joints.Find(_id));
+		}
+		return state->joints.Remove(_id);
+	}
+
+	bool World::IsValid(JointId _id) const
+	{
+		return state->joints.IsValid(_id);
+	}
+
+	UInt32 World::GetJointCount() const
+	{
+		return state->joints.GetCount();
+	}
+
+	void World::SetHingeMotor(JointId _id, Float32 _speed, Float32 _maxTorque)
+	{
+		LUCID_ASSERT(_maxTorque >= 0.0f);
+		JointDesc& settings = state->joints.Get(_id).settings;
+		LUCID_ASSERT(settings.type == JointType::Hinge);
+		settings.motorSpeed = _speed;
+		settings.maxMotorTorque = _maxTorque;
+	}
+
+	Float32 World::GetHingeAngle(JointId _id) const
+	{
+		const Joint& joint = state->joints.Get(_id);
+		LUCID_ASSERT(joint.settings.type == JointType::Hinge);
+		return ComputeHingeAngle(joint, state->bodies.Get(joint.settings.bodyA), state->bodies.Get(joint.settings.bodyB));
+	}
+
+	Vector3 World::GetJointForce(JointId _id) const
+	{
+		return state->lastDeltaTime > 0.0f ? state->joints.Get(_id).totalLinearImpulse / state->lastDeltaTime : Vector3();
+	}
+
 	void World::Step(Float32 _deltaTime)
 	{
 		LUCID_ASSERT(_deltaTime > 0.0f);
 
 		state->FindContacts(_deltaTime);
 		state->KeepImpulses();
-		state->PrepareSolver();
+		state->PrepareSolvers();
+		state->lastDeltaTime = _deltaTime;
 
 		// 속도를 먼저 바꾸고 그 속도로 위치를 옮긴다. 순서를 바꾸면 에너지가 계속 늘어난다
-		// 그 사이에 접촉이 속도를 고치므로 물체는 처음부터 파고들지 않는 쪽으로 움직인다
+		// 그 사이에 접촉과 조인트가 속도를 고치므로 물체는 처음부터 파고들거나 벌어지지 않는 쪽으로 움직인다
 		const WorldDesc& settings = state->settings;
 		const Float32 substepTime = _deltaTime / static_cast<Float32>(settings.substeps);
 		for (UInt32 i = 0; i < settings.substeps; ++i)
 		{
-			state->solver.Prepare(substepTime);
+			state->jointSolver.Prepare(substepTime);
+			state->contactSolver.Prepare(substepTime);
 			state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegrateVelocity(_body, settings.gravity, substepTime); });
-			state->solver.Solve(settings.velocityIterations, settings.positionIterations);
+			state->SolveConstraints();
 			state->bodies.ForEach([&](BodyId, RigidBody& _body) { IntegratePosition(_body, substepTime); });
 		}
-		state->solver.StoreImpulses();
+		state->contactSolver.StoreImpulses();
 
 		state->bodies.ForEach([](BodyId, RigidBody& _body)
 		{

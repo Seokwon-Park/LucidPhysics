@@ -11,7 +11,7 @@ namespace Lucid
 			MassData result;
 			result.mass = 4.0f / 3.0f * Daydream::Math::PI * _radius * _radius * _radius * _density;
 			const Float32 inertia = 0.4f * result.mass * _radius * _radius;
-			result.inertia = Matrix3::Diagonal(Vector3(inertia, inertia, inertia));
+			result.inertia = Matrix3x3::CreateDiagonal(Vector3(inertia, inertia, inertia));
 			return result;
 		}
 
@@ -20,7 +20,7 @@ namespace Lucid
 			MassData result;
 			result.mass = 8.0f * _halfExtents.x * _halfExtents.y * _halfExtents.z * _density;
 			const Vector3 squared = _halfExtents * _halfExtents;
-			result.inertia = Matrix3::Diagonal(
+			result.inertia = Matrix3x3::CreateDiagonal(
 				Vector3(squared.y + squared.z, squared.x + squared.z, squared.x + squared.y) * (result.mass / 3.0f));
 			return result;
 		}
@@ -39,7 +39,7 @@ namespace Lucid
 
 			MassData result;
 			result.mass = cylinder + sphere;
-			result.inertia = Matrix3::Diagonal(Vector3(across, along, across));
+			result.inertia = Matrix3x3::CreateDiagonal(Vector3(across, along, across));
 			return result;
 		}
 
@@ -69,7 +69,7 @@ namespace Lucid
 					tetrahedron.localCenter = (a + b + c) * 0.25f;
 					for (const Vector3& corner : { Vector3(), a, b, c })
 					{
-						const Matrix3 skew = Matrix3::Skew(corner - tetrahedron.localCenter);
+						const Matrix3x3 skew = Matrix3x3::CreateSkew(corner - tetrahedron.localCenter);
 						tetrahedron.inertia = tetrahedron.inertia - skew * skew * (tetrahedron.mass / 20.0f);
 					}
 					result = CombineMass(result, tetrahedron);

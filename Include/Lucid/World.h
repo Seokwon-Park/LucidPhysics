@@ -3,6 +3,7 @@
 #include "DreamTL/UniquePtr.h"
 
 #include "Contact.h"
+#include "Joint.h"
 #include "Mass.h"
 #include "Shape.h"
 #include "Types.h"
@@ -55,7 +56,7 @@ namespace Lucid
 	//
 	// 단위는 미터, 킬로그램, 초. 위쪽은 +Y
 	// 같은 순서로 같은 함수를 부르면 같은 결과가 나온다
-	// 번호를 받는 함수는 IsValid, DestroyBody, RemoveShape를 빼고 살아 있는 것만 받는다
+	// 번호를 받는 함수는 IsValid, DestroyBody, RemoveShape, DestroyJoint를 빼고 살아 있는 것만 받는다
 	class World
 	{
 	public:
@@ -67,7 +68,7 @@ namespace Lucid
 
 		// 모양이 없는 Dynamic 바디는 1kg이고 힘을 받아도 돌지 않는다
 		[[nodiscard]] BodyId CreateBody(const BodyDesc& _desc);
-		bool DestroyBody(BodyId _id);           // 붙은 모양도 지운다. 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
+		bool DestroyBody(BodyId _id);           // 붙은 모양과 조인트도 지운다. 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
 		[[nodiscard]] bool IsValid(BodyId _id) const;
 		[[nodiscard]] UInt32 GetBodyCount() const;
 
@@ -82,11 +83,24 @@ namespace Lucid
 		[[nodiscard]] AABB GetAABB(ShapeId _id) const;
 		[[nodiscard]] UInt64 GetUserData(ShapeId _id) const;
 
+		// 두 바디가 같거나 둘 다 Dynamic이 아니면 만들지 않고 비어 있는 번호를 돌려준다
+		[[nodiscard]] JointId CreateJoint(const JointDesc& _desc);
+		bool DestroyJoint(JointId _id);         // 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
+		[[nodiscard]] bool IsValid(JointId _id) const;
+		[[nodiscard]] UInt32 GetJointCount() const;
+
+		// Hinge만 받는다
+		void SetHingeMotor(JointId _id, Float32 _speed, Float32 _maxTorque);
+		[[nodiscard]] Float32 GetHingeAngle(JointId _id) const;         // 라디안. 한계가 없으면 -π~π
+
+		// 지난 Step에서 이은 점을 붙들고 있으려고 B를 민 힘. 월드 좌표, N. A는 반대로 밀렸다
+		[[nodiscard]] Vector3 GetJointForce(JointId _id) const;
+
 		// _deltaTime은 매번 같은 값이어야 한다. 프레임 시간을 그대로 넣지 말 것
 		void Step(Float32 _deltaTime);
 
 		// 지난 Step이 시작할 때의 자세에서 닿았거나 닿기 직전인 모양들. 충격량은 그 Step에서 준 것이다
-		// 둘 다 Dynamic이 아니거나 같은 바디에 붙은 모양끼리는 찾지 않는다
+		// 둘 다 Dynamic이 아니거나 같은 바디에 붙은 모양끼리는 찾지 않는다. 조인트로 이은 바디끼리도 collideConnected가 아니면 마찬가지다
 		[[nodiscard]] const DreamTL::Array<Contact>& GetContacts() const;
 
 		// 모양에서 계산한 질량 대신 쓴다. 바디 원점과 방향은 그대로다. 모양을 붙이거나 떼면 다시 계산한 값으로 돌아간다

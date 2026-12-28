@@ -12,7 +12,7 @@
 // 2. 면이 뽑히면 그 면(기준면)의 테두리로 상대 박스의 마주 보는 면을 잘라 남은 꼭짓점을 접촉점으로 쓴다
 //    모서리끼리면 두 모서리가 가장 가까운 자리 하나다
 //
-// 회전 행렬의 행이 박스의 축이다 (Matrix3.h)
+// 회전 행렬의 행이 박스의 축이다 (DaydreamMath)
 namespace Lucid
 {
 	namespace
@@ -37,13 +37,13 @@ namespace Lucid
 
 		Box MakeBox(const Shape& _shape, const Pose& _pose)
 		{
-			const Matrix3 rotation = Matrix3::Rotation(_pose.orientation);
+			const Matrix3x3 rotation = Matrix3x3::CreateRotation(_pose.orientation);
 			Box box;
 			box.center = _pose.position;
 			box.half = _shape.halfExtents;
 			for (int i = 0; i < 3; ++i)
 			{
-				box.axes[i] = Vector3(rotation.m[i][0], rotation.m[i][1], rotation.m[i][2]);
+				box.axes[i] = Vector3(rotation[i][0], rotation[i][1], rotation[i][2]);
 			}
 			return box;
 		}

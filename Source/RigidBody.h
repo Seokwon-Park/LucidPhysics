@@ -25,14 +25,15 @@ namespace Lucid
 
 		MassData massData;
 		Float32 inverseMass = 0.0f;
-		Matrix3 inverseInertiaLocal;
-		Matrix3 inverseInertiaWorld;    // 방향이 바뀔 때마다 다시 계산
+		Matrix3x3 inverseInertiaLocal = Matrix3x3::Zero();
+		Matrix3x3 inverseInertiaWorld = Matrix3x3::Zero();     // 방향이 바뀔 때마다 다시 계산
 
 		Float32 linearDamping = 0.0f;
 		Float32 angularDamping = 0.0f;
 		Float32 gravityScale = 1.0f;
 		UInt64 userData = 0;
 		DreamTL::Array<ShapeId> shapes;
+		DreamTL::Array<JointId> joints;
 	};
 
 	[[nodiscard]] Vector3 GetOrigin(const RigidBody& _body);

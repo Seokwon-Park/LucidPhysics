@@ -7,7 +7,7 @@ namespace Lucid
 		void UpdateWorldInertia(RigidBody& _body)
 		{
 			// 월드 → 로컬 → 역관성 → 월드. 열 벡터 식 R I⁻¹ Rᵀ와 같다
-			const Matrix3 rotation = Matrix3::Rotation(_body.orientation);
+			const Matrix3x3 rotation = Matrix3x3::CreateRotation(_body.orientation);
 			_body.inverseInertiaWorld = rotation.Transposed() * _body.inverseInertiaLocal * rotation;
 		}
 
@@ -16,12 +16,12 @@ namespace Lucid
 		// (Catto, GDC 2015 "Numerical Methods"). 관성이 상수인 바디 좌표에서 계산한다
 		void ApplyGyroscopic(RigidBody& _body, Float32 _deltaTime)
 		{
-			const Matrix3& inertia = _body.massData.inertia;
+			const Matrix3x3& inertia = _body.massData.inertia;
 			const Vector3 omega = Quaternion::RotateVector(_body.orientation.Conjugate(), _body.angularVelocity);
 			const Vector3 momentum = omega * inertia;
 
 			const Vector3 error = Vector3::Cross(omega, momentum) * _deltaTime;
-			const Matrix3 jacobian = inertia + (inertia * Matrix3::Skew(omega) - Matrix3::Skew(momentum)) * _deltaTime;
+			const Matrix3x3 jacobian = inertia + (inertia * Matrix3x3::CreateSkew(omega) - Matrix3x3::CreateSkew(momentum)) * _deltaTime;
 
 			_body.angularVelocity = Quaternion::RotateVector(_body.orientation, omega - error * jacobian.Inversed());
 		}

@@ -6,6 +6,7 @@
 namespace Lucid
 {
 	using Daydream::Float32;
+	using Daydream::Matrix3x3;
 	using Daydream::Quaternion;
 	using Daydream::UInt8;
 	using Daydream::UInt16;
@@ -25,6 +26,17 @@ namespace Lucid
 		[[nodiscard]] constexpr bool IsNull() const noexcept { return generation == 0; }
 
 		[[nodiscard]] friend constexpr bool operator==(BodyId, BodyId) noexcept = default;
+	};
+
+	// 두 바디를 잇는 조인트를 가리키는 번호. 규칙은 BodyId와 같다
+	struct JointId
+	{
+		UInt32 index = 0;
+		UInt32 generation = 0;
+
+		[[nodiscard]] constexpr bool IsNull() const noexcept { return generation == 0; }
+
+		[[nodiscard]] friend constexpr bool operator==(JointId, JointId) noexcept = default;
 	};
 
 	// 바디에 붙인 모양을 가리키는 번호. 규칙은 BodyId와 같다

@@ -15,11 +15,11 @@ namespace Lucid::Test
 		return IsNear(_a.x, _b.x, _tolerance) && IsNear(_a.y, _b.y, _tolerance) && IsNear(_a.z, _b.z, _tolerance);
 	}
 
-	inline bool IsNear(const Matrix3& _a, const Matrix3& _b, Float32 _tolerance = 1e-4f)
+	inline bool IsNear(const Matrix3x3& _a, const Matrix3x3& _b, Float32 _tolerance = 1e-4f)
 	{
 		for (int row = 0; row < 3; ++row)
 			for (int column = 0; column < 3; ++column)
-				if (!IsNear(_a.m[row][column], _b.m[row][column], _tolerance))
+				if (!IsNear(_a[row][column], _b[row][column], _tolerance))
 					return false;
 		return true;
 	}

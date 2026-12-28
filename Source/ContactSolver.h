@@ -21,11 +21,20 @@ namespace Lucid
 		// StoreImpulses까지 인자를 가리키고 있는다. 바디는 접촉을 찾았을 때의 자세여야 한다
 		void Add(Manifold& _manifold, RigidBody& _a, RigidBody& _b, Float32 _friction, Float32 _restitution);
 
-		// Step 하나를 작게 나눈 것마다 Prepare와 Solve를 한 번씩 부른다. 중력과 힘은 그 사이에 더한다
-		// Prepare는 부딪히는 속도를 잰다. 중력을 더한 뒤에 재면 튈 때마다 조금씩 높아진다
-		void Prepare(Float32 _deltaTime);
-		void Solve(UInt32 _velocityIterations, UInt32 _positionIterations);
+		// Step 하나를 작게 나눈 것마다 아래를 차례로 부른다. 조인트와 번갈아 풀 수 있도록 나눠 두었다
 
+		void Prepare(Float32 _deltaTime);       // 부딪히는 속도도 잰다. 중력을 더하기 전에 부르지 않으면 튈 때마다 조금씩 높아진다
+		void WarmStart();
+		void SolveVelocities();                 // 여러 번 되풀이할수록 정확하다
+
+		// 정말로 부딪힌 점이 어디인지는 풀어 봐야 안다. 그 점의 목표를 튀는 속도로 바꾼다. true면 다시 풀어야 한다
+		[[nodiscard]] bool StartBounces();
+
+		void StartCorrections();
+		void SolveCorrections();
+		void AddTotals();
+
+		// 다 나눠 푼 뒤에 한 번 부른다
 		void StoreImpulses();
 
 	private:
@@ -66,10 +75,8 @@ namespace Lucid
 		};
 
 		void PreparePoint(const Constraint& _constraint, Point& _point, Float32 _deltaTime);
-		void WarmStart(Constraint& _constraint);
 		void SolveVelocity(Constraint& _constraint);
 		void SolveCorrection(Constraint& _constraint);
-		[[nodiscard]] bool StartBounce(Constraint& _constraint);
 
 	private:
 		DreamTL::Array<Constraint> constraints;

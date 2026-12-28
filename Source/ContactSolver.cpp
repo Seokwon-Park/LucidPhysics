@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "SolverMath.h"
+
 namespace Lucid
 {
 	namespace
@@ -15,32 +17,6 @@ namespace Lucid
 
 		// 이보다 느리게 부딪히면 튀지 않는다. 가만히 놓인 물체가 중력 때문에 계속 튀는 것을 막는다
 		constexpr Float32 BounceThreshold = 1.0f;
-
-		Vector3 GetRelativeVelocity(const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB)
-		{
-			return _b.linearVelocity + Vector3::Cross(_b.angularVelocity, _armB)
-				- _a.linearVelocity - Vector3::Cross(_a.angularVelocity, _armA);
-		}
-
-		Float32 ComputeMassAlong(const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB, const Vector3& _direction)
-		{
-			const Vector3 turnA = Vector3::Cross(_armA, _direction);
-			const Vector3 turnB = Vector3::Cross(_armB, _direction);
-			const Float32 k = _a.inverseMass + _b.inverseMass
-				+ Vector3::Dot(turnA, turnA * _a.inverseInertiaWorld)
-				+ Vector3::Dot(turnB, turnB * _b.inverseInertiaWorld);
-			LUCID_ASSERT(k > 0.0f);     // 둘 다 움직일 수 없는 쌍은 접촉을 만들지 않는다
-			return 1.0f / k;
-		}
-
-		// B를 _impulse만큼, A를 그 반대로 민다
-		void ApplyImpulse(RigidBody& _a, RigidBody& _b, const Vector3& _armA, const Vector3& _armB, const Vector3& _impulse)
-		{
-			_a.linearVelocity -= _impulse * _a.inverseMass;
-			_a.angularVelocity -= Vector3::Cross(_armA, _impulse) * _a.inverseInertiaWorld;
-			_b.linearVelocity += _impulse * _b.inverseMass;
-			_b.angularVelocity += Vector3::Cross(_armB, _impulse) * _b.inverseInertiaWorld;
-		}
 	}
 
 	void ContactSolver::Clear()
@@ -90,34 +66,49 @@ namespace Lucid
 		}
 	}
 
-	void ContactSolver::Solve(UInt32 _velocityIterations, UInt32 _positionIterations)
+	void ContactSolver::WarmStart()
+	{
+		for (const Constraint& constraint : constraints)
+		{
+			for (UInt32 i = 0; i < constraint.pointCount; ++i)
+			{
+				const Point& point = constraint.points[i];
+				const Vector3 impulse = constraint.normal * point.normalImpulse
+					+ constraint.tangents[0] * point.tangentImpulse[0]
+					+ constraint.tangents[1] * point.tangentImpulse[1];
+				ApplyImpulse(*constraint.a, *constraint.b, point.armA, point.armB, impulse);
+			}
+		}
+	}
+
+	void ContactSolver::SolveVelocities()
 	{
 		for (Constraint& constraint : constraints)
 		{
-			WarmStart(constraint);
+			SolveVelocity(constraint);
 		}
-		for (UInt32 i = 0; i < _velocityIterations; ++i)
-		{
-			for (Constraint& constraint : constraints)
-			{
-				SolveVelocity(constraint);
-			}
-		}
+	}
 
-		// 정말로 부딪힌 점이 어디인지는 풀어 봐야 안다. 그 점의 목표를 튀는 속도로 바꾸고 다시 푼다
+	bool ContactSolver::StartBounces()
+	{
 		bool isBouncing = false;
 		for (Constraint& constraint : constraints)
 		{
-			isBouncing |= StartBounce(constraint);
-		}
-		for (UInt32 i = 0; isBouncing && i < _velocityIterations; ++i)
-		{
-			for (Constraint& constraint : constraints)
+			for (UInt32 i = 0; i < constraint.pointCount; ++i)
 			{
-				SolveVelocity(constraint);
+				Point& point = constraint.points[i];
+				if (constraint.restitution > 0.0f && point.startSpeed < -BounceThreshold && point.normalImpulse > 0.0f)
+				{
+					point.targetSpeed = -constraint.restitution * point.startSpeed;
+					isBouncing = true;
+				}
 			}
 		}
+		return isBouncing;
+	}
 
+	void ContactSolver::StartCorrections()
+	{
 		// 이미 떨어지는 중이면 그만큼 덜 밀어낸다. 더하면 튀는 공이 튈 때마다 높아진다
 		for (Constraint& constraint : constraints)
 		{
@@ -128,14 +119,18 @@ namespace Lucid
 				point.correctionSpeed -= std::fmax(Vector3::Dot(velocity, constraint.normal), 0.0f);
 			}
 		}
-		for (UInt32 i = 0; i < _positionIterations; ++i)
-		{
-			for (Constraint& constraint : constraints)
-			{
-				SolveCorrection(constraint);
-			}
-		}
+	}
 
+	void ContactSolver::SolveCorrections()
+	{
+		for (Constraint& constraint : constraints)
+		{
+			SolveCorrection(constraint);
+		}
+	}
+
+	void ContactSolver::AddTotals()
+	{
 		for (Constraint& constraint : constraints)
 		{
 			for (UInt32 i = 0; i < constraint.pointCount; ++i)
@@ -190,18 +185,6 @@ namespace Lucid
 		}
 	}
 
-	void ContactSolver::WarmStart(Constraint& _constraint)
-	{
-		for (UInt32 i = 0; i < _constraint.pointCount; ++i)
-		{
-			const Point& point = _constraint.points[i];
-			const Vector3 impulse = _constraint.normal * point.normalImpulse
-				+ _constraint.tangents[0] * point.tangentImpulse[0]
-				+ _constraint.tangents[1] * point.tangentImpulse[1];
-			ApplyImpulse(*_constraint.a, *_constraint.b, point.armA, point.armB, impulse);
-		}
-	}
-
 	void ContactSolver::SolveVelocity(Constraint& _constraint)
 	{
 		RigidBody& a = *_constraint.a;
@@ -253,33 +236,11 @@ namespace Lucid
 		for (UInt32 i = 0; i < _constraint.pointCount; ++i)
 		{
 			Point& point = _constraint.points[i];
-			const Vector3 velocity = b.linearCorrection + Vector3::Cross(b.angularCorrection, point.armB)
-				- a.linearCorrection - Vector3::Cross(a.angularCorrection, point.armA);
-			const Float32 speed = Vector3::Dot(velocity, _constraint.normal);
+			const Float32 speed = Vector3::Dot(GetRelativeCorrection(a, b, point.armA, point.armB), _constraint.normal);
 
 			const Float32 total = std::fmax(point.correctionImpulse + (point.correctionSpeed - speed) * point.normalMass, 0.0f);
-			const Vector3 impulse = _constraint.normal * (total - point.correctionImpulse);
+			ApplyCorrection(a, b, point.armA, point.armB, _constraint.normal * (total - point.correctionImpulse));
 			point.correctionImpulse = total;
-
-			a.linearCorrection -= impulse * a.inverseMass;
-			a.angularCorrection -= Vector3::Cross(point.armA, impulse) * a.inverseInertiaWorld;
-			b.linearCorrection += impulse * b.inverseMass;
-			b.angularCorrection += Vector3::Cross(point.armB, impulse) * b.inverseInertiaWorld;
 		}
-	}
-
-	bool ContactSolver::StartBounce(Constraint& _constraint)
-	{
-		bool isBouncing = false;
-		for (UInt32 i = 0; i < _constraint.pointCount; ++i)
-		{
-			Point& point = _constraint.points[i];
-			if (_constraint.restitution > 0.0f && point.startSpeed < -BounceThreshold && point.normalImpulse > 0.0f)
-			{
-				point.targetSpeed = -_constraint.restitution * point.startSpeed;
-				isBouncing = true;
-			}
-		}
-		return isBouncing;
 	}
 }

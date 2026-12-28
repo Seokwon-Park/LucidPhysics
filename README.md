@@ -19,5 +19,6 @@ GenProjects.bat
 - 모양의 질량, 관성, AABB, 한 방향으로 가장 먼 점(서포트) 계산
 - 충돌과 쌓기: 마찰, 반발. 네 가지 모양이 모두 서로 부딪힌다
 - 많은 물체: 움직이는 상자 트리로 부딪힐 수 있는 쌍만 골라낸다
+- 조인트 네 가지: 볼, 경첩(각도 한계, 모터), 거리, 고정. 스프링처럼 출렁이게도 할 수 있다
 
 쌍 찾기 속도는 `Build/Bin/Release/LucidPhysics.Tests/LucidPhysics.Tests.exe bench`로 잽니다.

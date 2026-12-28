@@ -144,12 +144,12 @@ TEST(Shape, MassMatchesSumOfCells)
 					}
 				}
 
-		Matrix3 covariance;
+		Matrix3x3 covariance = Matrix3x3::Zero();
 		for (int row = 0; row < 3; ++row)
 			for (int column = 0; column < 3; ++column)
-				covariance.m[row][column] = static_cast<Float32>(second[row][column] - first[row] * first[column] / mass);
-		const Float32 trace = covariance.m[0][0] + covariance.m[1][1] + covariance.m[2][2];
-		const Matrix3 inertia = Matrix3::Identity() * trace - covariance;
+				covariance[row][column] = static_cast<Float32>(second[row][column] - first[row] * first[column] / mass);
+		const Float32 trace = covariance[0][0] + covariance[1][1] + covariance[2][2];
+		const Matrix3x3 inertia = Matrix3x3::Identity() * trace - covariance;
 
 		const MassData result = ComputeMass(shape, static_cast<Float32>(Density));
 		const Float32 expected = static_cast<Float32>(mass);

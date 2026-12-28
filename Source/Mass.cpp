@@ -5,17 +5,17 @@ namespace Lucid
 	namespace
 	{
 		// 평행축 정리. 질량중심에서 _offset만큼 떨어진 점을 기준으로 돌릴 때 늘어나는 관성
-		Matrix3 GetOffsetInertia(Float32 _mass, const Vector3& _offset)
+		Matrix3x3 GetOffsetInertia(Float32 _mass, const Vector3& _offset)
 		{
 			// -Skew(d)² == |d|² E - d dᵀ
-			const Matrix3 skew = Matrix3::Skew(_offset);
+			const Matrix3x3 skew = Matrix3x3::CreateSkew(_offset);
 			return skew * skew * -_mass;
 		}
 	}
 
 	MassData TransformMass(const MassData& _massData, const Pose& _pose)
 	{
-		const Matrix3 rotation = Matrix3::Rotation(_pose.orientation);
+		const Matrix3x3 rotation = Matrix3x3::CreateRotation(_pose.orientation);
 
 		MassData result;
 		result.mass = _massData.mass;

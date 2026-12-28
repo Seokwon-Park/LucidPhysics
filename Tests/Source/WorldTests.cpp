@@ -135,7 +135,7 @@ TEST(World, InertiaFollowsOrientation)
 
 	const Vector3 impulse(1.0f, 2.0f, -3.0f);
 	const Vector3 local = Quaternion::RotateVector(desc.orientation.Conjugate(), impulse);
-	const Vector3 localOmega(local.x / mass.inertia.m[0][0], local.y / mass.inertia.m[1][1], local.z / mass.inertia.m[2][2]);
+	const Vector3 localOmega(local.x / mass.inertia[0][0], local.y / mass.inertia[1][1], local.z / mass.inertia[2][2]);
 
 	world.ApplyAngularImpulse(body, impulse);
 	CHECK(IsNear(world.GetAngularVelocity(body), Quaternion::RotateVector(desc.orientation, localOmega)));
