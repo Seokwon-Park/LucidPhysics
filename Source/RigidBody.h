@@ -10,6 +10,7 @@ namespace Lucid
 	{
 		BodyType type = BodyType::Dynamic;
 		bool enableGyroscopic = false;
+		bool hasMoved = true;           // 접촉을 찾은 뒤로 자세가 바뀌었을 수 있다
 
 		Vector3 centerOfMass;           // 월드 좌표. 바디 원점이 아니라 이 점을 움직인다
 		Quaternion orientation;

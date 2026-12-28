@@ -36,6 +36,7 @@ namespace Lucid
 	{
 		_body.orientation = _orientation.Normalized();
 		_body.centerOfMass = _origin + Quaternion::RotateVector(_body.orientation, _body.massData.localCenter);
+		_body.hasMoved = true;
 		UpdateWorldInertia(_body);
 	}
 
@@ -84,6 +85,7 @@ namespace Lucid
 		}
 
 		_body.centerOfMass += (_body.linearVelocity + _body.linearCorrection) * _deltaTime;
+		_body.hasMoved = true;
 
 		// 각속도가 월드 좌표이므로 이번에 돈 만큼을 왼쪽에 곱한다. 각속도가 0이면 FromAxisAngle이 회전 없음을 돌려준다
 		const Vector3 angularVelocity = _body.angularVelocity + _body.angularCorrection;

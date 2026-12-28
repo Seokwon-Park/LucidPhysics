@@ -4,6 +4,7 @@
 
 #include "DreamTL/Utility.h"
 
+#include "BroadPhase.h"
 #include "Collide.h"
 #include "ContactSolver.h"
 #include "RigidBody.h"
@@ -17,15 +18,8 @@ namespace Lucid
 		{
 			ShapeDesc desc;
 			BodyId body;
-		};
 
-		// 접촉을 찾는 동안 쓰는 모양 하나의 월드 자세
-		struct PlacedShape
-		{
-			ShapeId id;
-			BodyId body;
-			bool isDynamic = false;
-			const Shape* shape = nullptr;
+			// 마지막으로 접촉을 찾았을 때의 월드 자세
 			Pose pose;
 			AABB box;
 		};
@@ -50,13 +44,6 @@ namespace Lucid
 				}
 			}
 		}
-
-		bool IsCloserThan(const AABB& _a, const AABB& _b, Float32 _distance)
-		{
-			return _a.min.x <= _b.max.x + _distance && _b.min.x <= _a.max.x + _distance
-				&& _a.min.y <= _b.max.y + _distance && _b.min.y <= _a.max.y + _distance
-				&& _a.min.z <= _b.max.z + _distance && _b.min.z <= _a.max.z + _distance;
-		}
 	}
 
 	struct World::State
@@ -64,11 +51,11 @@ namespace Lucid
 		WorldDesc settings;
 		SlotArray<RigidBody, BodyId> bodies;
 		SlotArray<AttachedShape, ShapeId> shapes;
+		BroadPhase broadPhase{ ContactMargin };
 		DreamTL::Array<Contact> contacts;
 
 		// 아래는 Step 안에서만 쓴다. 매번 할당하지 않으려고 남겨 둔다
 		DreamTL::Array<Contact> previousContacts;
-		DreamTL::Array<PlacedShape> placedShapes;
 		ContactSolver solver;
 
 		[[nodiscard]] Pose GetWorldPose(const AttachedShape& _shape)
@@ -77,40 +64,46 @@ namespace Lucid
 			return Pose{ GetOrigin(body), body.orientation }.TransformPose(_shape.desc.localPose);
 		}
 
-		// 모든 쌍을 본다. 자리 순서대로 보므로 같은 상황이면 접촉의 순서도 같다
-		void FindContacts()
+		// 움직인 모양의 자리를 broadPhase에 알린다
+		void PlaceShapes(Float32 _deltaTime)
 		{
-			placedShapes.Clear();
-			shapes.ForEach([&](ShapeId _id, AttachedShape& _shape)
+			bodies.ForEach([&](BodyId, RigidBody& _body)
 			{
-				PlacedShape placed;
-				placed.id = _id;
-				placed.body = _shape.body;
-				placed.isDynamic = bodies.Get(_shape.body).type == BodyType::Dynamic;
-				placed.shape = &_shape.desc.shape;
-				placed.pose = GetWorldPose(_shape);
-				placed.box = ComputeAABB(*placed.shape, placed.pose);
-				placedShapes.Add(placed);
+				if (!_body.hasMoved)
+				{
+					return;
+				}
+				_body.hasMoved = false;
+				for (const ShapeId id : _body.shapes)
+				{
+					AttachedShape& shape = shapes.Get(id);
+					shape.pose = GetWorldPose(shape);
+					shape.box = ComputeAABB(shape.desc.shape, shape.pose);
+					broadPhase.Move(id, shape.box, _body.linearVelocity * _deltaTime);
+				}
 			});
+		}
+
+		// 쌍이 자리 번호 순서로 나오므로 같은 상황이면 접촉의 순서도 같다
+		void FindContacts(Float32 _deltaTime)
+		{
+			PlaceShapes(_deltaTime);
 
 			previousContacts.Swap(contacts);
 			contacts.Clear();
-			for (UInt32 i = 0; i < placedShapes.Size(); ++i)
+			for (const ShapePair& pair : broadPhase.UpdatePairs())
 			{
-				for (UInt32 j = i + 1; j < placedShapes.Size(); ++j)
+				const AttachedShape& a = shapes.Get(pair.a);
+				const AttachedShape& b = shapes.Get(pair.b);
+				if (!Overlaps(Expand(a.box, ContactMargin), b.box))
 				{
-					const PlacedShape& a = placedShapes[i];
-					const PlacedShape& b = placedShapes[j];
-					if (a.body == b.body || !(a.isDynamic || b.isDynamic) || !IsCloserThan(a.box, b.box, ContactMargin))
-					{
-						continue;
-					}
+					continue;
+				}
 
-					const Manifold manifold = Collide(*a.shape, a.pose, *b.shape, b.pose);
-					if (manifold.pointCount > 0)
-					{
-						contacts.Add(Contact{ a.id, b.id, manifold });
-					}
+				const Manifold manifold = Collide(a.desc.shape, a.pose, b.desc.shape, b.pose);
+				if (manifold.pointCount > 0)
+				{
+					contacts.Add(Contact{ pair.a, pair.b, manifold });
 				}
 			}
 		}
@@ -155,6 +148,7 @@ namespace Lucid
 					contacts.RemoveAt(i - 1);
 				}
 			}
+			broadPhase.Remove(_id);
 			shapes.Remove(_id);
 		}
 
@@ -233,11 +227,14 @@ namespace Lucid
 		LUCID_ASSERT(_desc.friction >= 0.0f && _desc.restitution >= 0.0f && _desc.restitution <= 1.0f);
 		RigidBody& body = state->bodies.Get(_id);
 
-		AttachedShape shape{ _desc, _id };
+		AttachedShape shape;
+		shape.desc = _desc;
+		shape.body = _id;
 		shape.desc.localPose.orientation.Normalize();
 		const ShapeId id = state->shapes.Add(DreamTL::Move(shape));
 		body.shapes.Add(id);
 		state->UpdateMass(body);
+		state->broadPhase.Add(id, _id, body.type, GetAABB(id));
 		return id;
 	}
 
@@ -289,7 +286,7 @@ namespace Lucid
 	{
 		LUCID_ASSERT(_deltaTime > 0.0f);
 
-		state->FindContacts();
+		state->FindContacts(_deltaTime);
 		state->KeepImpulses();
 		state->PrepareSolver();
 
