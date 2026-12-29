@@ -28,12 +28,15 @@ namespace Lucid
 
 		[[nodiscard]] UInt32 Find(UInt32 _index)
 		{
-			while (parents[_index] != _index)
+			// 64비트로 옮겨 놓고 쓴다. assert를 끄고 최적화하면 MSVC 19.52가 BodyId의 generation까지 배열 위치로 읽는 코드를 만든다
+			UInt64 index = _index;
+			UInt32* const data = parents.Data();
+			while (data[index] != index)
 			{
-				parents[_index] = parents[parents[_index]];     // 지나가면서 길을 반으로 줄인다
-				_index = parents[_index];
+				data[index] = data[data[index]];        // 지나가면서 길을 반으로 줄인다
+				index = data[index];
 			}
-			return _index;
+			return static_cast<UInt32>(index);
 		}
 
 	private:
