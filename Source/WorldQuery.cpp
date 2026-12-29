@@ -3,6 +3,7 @@
 #include "Collide.h"
 #include "Gjk.h"
 #include "RayCast.h"
+#include "TriangleMesh.h"
 
 namespace Lucid
 {
@@ -42,6 +43,51 @@ namespace Lucid
 					maxDistance = _function(RayHit{ shape.body, _id, _ray.origin + direction * surface.distance,
 						Quaternion::RotateVector(shape.pose.orientation, surface.normal), surface.distance });
 				}
+			});
+		}
+
+		// _shape를 _sweep을 따라 밀었을 때 메시의 삼각형마다 처음 닿는 것을 _function(Impact)에 넘긴다
+		// _maxDistance는 _function이 줄일 수 있다. 그보다 먼 삼각형은 보지 않는다
+		template<typename Function>
+		void CastAtMesh(const Shape& _shape, const Pose& _start, const Sweep& _sweep, const Vector3& _direction,
+			const AttachedShape& _mesh, const Sweep& _still, const Float32& _maxDistance, Function&& _function)
+		{
+			const TriangleMesh& mesh = *_mesh.desc.shape.mesh;
+			const Pose start = _mesh.pose.InverseTransformPose(_start);
+			const Vector3 direction = Quaternion::RotateVector(_mesh.pose.orientation.Conjugate(), _direction);
+			const Vector3 middle = start.TransformPoint(GetMiddle(_shape));
+			const AABB box = Expand(ComputeAABB(_shape, start), CastGap);
+			const BoxPath path((box.min + box.max) * 0.5f, direction, (box.max - box.min) * 0.5f);
+			TriangleShape triangleShape;
+			mesh.tree.Cast(path, _maxDistance, [&](UInt32 _index)
+			{
+				// 뒤에 있거나 면에서 멀어지는 쪽으로 가면 막지 않는다
+				const MeshTriangle triangle(mesh, _index);
+				if (Vector3::Dot(direction, triangle.normal) > -MinCastSlope || triangle.GetHeight(middle) <= 0.0f)
+				{
+					return;
+				}
+				Impact impact = FindImpact(MovingShape{ _shape, Pose(), _sweep }, MovingShape{ triangleShape.Set(triangle), Pose(), _still }, CastGap);
+				if (!impact.isHit)
+				{
+					return;
+				}
+
+				// 바닥 바로 위를 스치면 앞에 있는 이음매가 비스듬히 막는 것처럼 보인다. 이웃에 가린 방향이면 면의 법선으로 본다
+				if (impact.normal == Vector3())
+				{
+					impact.point = _mesh.pose.TransformPoint(triangle.FindClosest(middle));     // 처음부터 깊이 겹쳐 있었다
+				}
+				const Vector3 outward = Quaternion::RotateVector(_mesh.pose.orientation.Conjugate(), impact.normal * -1.0f);
+				if (impact.normal == Vector3() || !triangle.IsExposed(_mesh.pose.InverseTransformPoint(impact.point), outward))
+				{
+					impact.normal = Quaternion::RotateVector(_mesh.pose.orientation, triangle.normal * -1.0f);
+				}
+				if (impact.time == 0.0f && Vector3::Dot(_direction, impact.normal) < MinCastSlope)
+				{
+					return;
+				}
+				_function(impact);
 			});
 		}
 	}
@@ -87,6 +133,10 @@ namespace Lucid
 		const Shape& _shape, const Quaternion& _orientation, const Ray& _ray, RayHit& _outHit, const QueryFilter& _filter) const
 	{
 		LUCID_ASSERT(_ray.direction.Length() > 0.0f && _ray.maxDistance >= 0.0f);
+		if (_shape.type == ShapeType::Mesh)
+		{
+			return false;
+		}
 		const Vector3 direction = _ray.direction.Normalized();
 		const Pose start{ _ray.origin, _orientation.Normalized() };
 		Sweep sweep;
@@ -108,8 +158,30 @@ namespace Lucid
 			Sweep still;
 			still.startCenter = other.pose.position;
 			still.startOrientation = other.pose.orientation;
+			const auto accept = [&](const Impact& _impact)
+			{
+				isHit = true;
+				maxDistance = _impact.time * _ray.maxDistance;
+				_outHit = RayHit{ other.body, _id, _impact.point, _impact.normal * -1.0f, maxDistance };
+			};
+			const auto isFarther = [&](const Impact& _impact)
+			{
+				return !_impact.isHit || (isHit && _impact.time * _ray.maxDistance >= maxDistance);
+			};
+
+			if (other.desc.shape.type == ShapeType::Mesh)
+			{
+				CastAtMesh(_shape, start, sweep, direction, other, still, maxDistance, [&](const Impact& _impact)
+				{
+					if (!isFarther(_impact))
+					{
+						accept(_impact);
+					}
+				});
+				return;
+			}
 			Impact impact = FindImpact(MovingShape{ _shape, Pose(), sweep }, MovingShape{ other.desc.shape, Pose(), still }, CastGap);
-			if (!impact.isHit || (isHit && impact.time * _ray.maxDistance >= maxDistance))
+			if (isFarther(impact))
 			{
 				return;
 			}
@@ -127,9 +199,7 @@ namespace Lucid
 					return;
 				}
 			}
-			isHit = true;
-			maxDistance = impact.time * _ray.maxDistance;
-			_outHit = RayHit{ other.body, _id, impact.point, impact.normal * -1.0f, maxDistance };
+			accept(impact);
 		});
 		return isHit;
 	}

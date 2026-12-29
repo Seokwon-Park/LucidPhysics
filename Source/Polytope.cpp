@@ -34,6 +34,12 @@ namespace Lucid
 		}
 
 		constexpr std::array<ConvexHull::HalfEdge, 24> BoxEdges = MakeBoxEdges();
+
+		// 앞의 셋이 앞면의 변이고 뒤의 셋은 그 반대 방향이다. i번째 변의 반대쪽 면은 i + 1번이다
+		constexpr ConvexHull::HalfEdge TriangleEdges[6] = {
+			{ .origin = 0, .twin = 3, .next = 1, .face = 0 }, { .origin = 1, .twin = 4, .next = 2, .face = 0 },
+			{ .origin = 2, .twin = 5, .next = 0, .face = 0 }, { .origin = 1, .twin = 0, .next = 5, .face = 1 },
+			{ .origin = 2, .twin = 1, .next = 3, .face = 2 }, { .origin = 0, .twin = 2, .next = 4, .face = 3 } };
 	}
 
 	Polytope::Polytope(const Shape& _shape)
@@ -58,16 +64,34 @@ namespace Lucid
 		}
 		for (int i = 0; i < 6; ++i)
 		{
-			boxFaces[i].normal[i / 2] = i % 2 == 0 ? 1.0f : -1.0f;
-			boxFaces[i].offset = half[i / 2];
-			boxFaces[i].firstEdge = static_cast<UInt16>(i * 4);
+			ownFaces[i].normal[i / 2] = i % 2 == 0 ? 1.0f : -1.0f;
+			ownFaces[i].offset = half[i / 2];
+			ownFaces[i].firstEdge = static_cast<UInt16>(i * 4);
 		}
 		vertices = boxVertices;
 		edges = BoxEdges.data();
-		faces = boxFaces;
+		faces = ownFaces;
 		vertexCount = 8;
 		edgeCount = 24;
 		faceCount = 6;
+	}
+
+	Polytope::Polytope(const MeshTriangle& _triangle)
+	{
+		// 어느 면을 골라도 앞면의 테두리를 돌게 firstEdge는 모두 0으로 둔다
+		ownFaces[0].normal = _triangle.normal;
+		ownFaces[0].offset = Vector3::Dot(_triangle.normal, _triangle.corners[0]);
+		for (int i = 0; i < 3; ++i)
+		{
+			ownFaces[i + 1].normal = _triangle.sideNormals[i];
+			ownFaces[i + 1].offset = Vector3::Dot(_triangle.sideNormals[i], _triangle.corners[i]);
+		}
+		vertices = _triangle.corners;
+		edges = TriangleEdges;
+		faces = ownFaces;
+		vertexCount = 3;
+		edgeCount = 6;
+		faceCount = 1;
 	}
 
 	UInt32 Polytope::FindSupport(const Vector3& _direction) const

@@ -32,6 +32,23 @@ namespace Lucid
 		return static_cast<UInt32>(FeatureKind::Edge) << 30 | _edgeA << 13 | _edgeB;
 	}
 
+	// 삼각형마다 번호가 달라지게 섞는다. 번호의 비트가 모자라 드물게 겹칠 수 있지만, 지난 충격량을 잘못 고를 뿐이다
+	[[nodiscard]] inline UInt32 MixTriangle(UInt32 _id, UInt32 _triangle)
+	{
+		return (_id ^ (_triangle + 1) * 0x9E3779B1u) * 0x85EBCA77u;
+	}
+
+	// 메시의 삼각형 하나만 보고 고른 방향이 믿을 만한지. _shallowest는 이음매에 가린 방향까지 모두 보았을 때의 가장 얕은 것이다
+	//
+	// 그보다 훨씬 깊은 방향만 남았으면 옆의 삼각형에 닿으면서 이쪽 끝을 스친 것이다. 밀어내면 튀어 오르므로 옆에 맡긴다
+	// 바닥의 이음매를 뾰족하게 누른 꼭짓점은 옆으로도 비슷하게 겹치므로 버려지지 않는다
+	[[nodiscard]] inline bool IsBesideTriangle(Float32 _separation, Float32 _shallowest)
+	{
+		constexpr Float32 AllowedDepth = 0.005f;
+		constexpr Float32 AllowedRatio = 4.0f;
+		return _separation < -AllowedDepth && _separation < _shallowest * AllowedRatio;
+	}
+
 	struct ClipPoint
 	{
 		Vector3 position;

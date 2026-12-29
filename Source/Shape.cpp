@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "TriangleMesh.h"
+
 namespace Lucid
 {
 	namespace
@@ -122,6 +124,15 @@ namespace Lucid
 		return shape;
 	}
 
+	Shape Shape::MakeMesh(const DreamTL::SharedPtr<const TriangleMesh>& _mesh)
+	{
+		LUCID_ASSERT(_mesh != nullptr);
+		Shape shape;
+		shape.type = ShapeType::Mesh;
+		shape.mesh = _mesh;
+		return shape;
+	}
+
 	Vector3 GetCoreSupport(const Shape& _shape, const Vector3& _direction)
 	{
 		switch (_shape.type)
@@ -155,6 +166,9 @@ namespace Lucid
 			}
 			return *best;
 		}
+
+		case ShapeType::Mesh:
+			break;
 		}
 		LUCID_ASSERT(false);
 		return Vector3();
@@ -189,14 +203,22 @@ namespace Lucid
 			return result;
 		}
 
+		// 메시는 꼭짓점이 많으므로 모두를 감싼 상자를 돌린다. 조금 헐렁하다
 		// 나머지는 원점에 대해 대칭이라 한쪽으로 뻗은 길이만 구하면 된다
 		// 로컬 축마다 월드 축으로 뻗는 길이를 부호 없이 더한다. 구는 뼈대가 점이라 반지름만 남는다
-		const Vector3 half = _shape.type == ShapeType::Capsule ? Vector3(0.0f, _shape.halfHeight, 0.0f) : _shape.halfExtents;
+		Vector3 center = _pose.position;
+		Vector3 half = _shape.type == ShapeType::Capsule ? Vector3(0.0f, _shape.halfHeight, 0.0f) : _shape.halfExtents;
+		if (_shape.type == ShapeType::Mesh)
+		{
+			const AABB& bounds = _shape.mesh->bounds;
+			center = _pose.TransformPoint((bounds.min + bounds.max) * 0.5f);
+			half = (bounds.max - bounds.min) * 0.5f;
+		}
 		const Vector3 extent = Abs(Quaternion::RotateVector(_pose.orientation, Vector3(half.x, 0.0f, 0.0f)))
 			+ Abs(Quaternion::RotateVector(_pose.orientation, Vector3(0.0f, half.y, 0.0f)))
 			+ Abs(Quaternion::RotateVector(_pose.orientation, Vector3(0.0f, 0.0f, half.z)))
 			+ Vector3(_shape.radius, _shape.radius, _shape.radius);
-		return AABB{ _pose.position - extent, _pose.position + extent };
+		return AABB{ center - extent, center + extent };
 	}
 
 	MassData ComputeMass(const Shape& _shape, Float32 _density)
@@ -208,6 +230,7 @@ namespace Lucid
 		case ShapeType::Box:     return ComputeBoxMass(_shape.halfExtents, _density);
 		case ShapeType::Capsule: return ComputeCapsuleMass(_shape.halfHeight, _shape.radius, _density);
 		case ShapeType::Hull:    return ComputeHullMass(*_shape.hull, _density);
+		case ShapeType::Mesh:    return MassData{};
 		}
 		LUCID_ASSERT(false);
 		return MassData{};

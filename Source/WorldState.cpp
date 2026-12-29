@@ -6,6 +6,7 @@
 #include "Collide.h"
 #include "Gjk.h"
 #include "SolverMath.h"
+#include "TriangleMesh.h"
 
 namespace Lucid
 {
@@ -19,9 +20,23 @@ namespace Lucid
 		// 빠른 물체를 표면 이만큼 앞에 세운다. ContactMargin보다 작아서 다음 Step에 접촉이 생기고, 거기서 부딪힌다
 		constexpr Float32 ImpactGap = 0.005f;
 
+		// 메시에 닿은 방향이 지난 Step과 이만큼 나란하면 같은 면이다. cos 값, 약 25도
+		constexpr Float32 SameSurface = 0.9f;
+
 		UInt64 GetOrder(ShapeId _a, ShapeId _b)
 		{
 			return (static_cast<UInt64>(_a.index) << 32) | _b.index;
+		}
+
+		// _first번째와 같은 쌍이 끝나는 자리
+		UInt32 GetPairEnd(const DreamTL::Array<Contact>& _contacts, UInt32 _first)
+		{
+			UInt32 end = _first + 1;
+			while (end < _contacts.Size() && _contacts[end].shapeA == _contacts[_first].shapeA && _contacts[end].shapeB == _contacts[_first].shapeB)
+			{
+				++end;
+			}
+			return end;
 		}
 
 		bool CanCollide(const ShapeDesc& _a, const ShapeDesc& _b)
@@ -166,8 +181,10 @@ namespace Lucid
 		{
 			if (contacts[i].shapeA == _id || contacts[i].shapeB == _id)
 			{
-				LoseContact(contacts[i], nextEvents);
-				contacts.RemoveAt(i);
+				for (UInt32 count = LosePair(contacts, i, nextEvents) - i; count > 0; --count)
+				{
+					contacts.RemoveAt(i);
+				}
 				continue;
 			}
 			++i;
@@ -264,9 +281,9 @@ namespace Lucid
 			}
 		}
 
-		for (; nextContact < previousContacts.Size(); ++nextContact)
+		while (nextContact < previousContacts.Size())
 		{
-			LoseContact(previousContacts[nextContact], events);
+			nextContact = LosePair(previousContacts, nextContact, events);
 		}
 		for (; nextOverlap < previousOverlaps.Size(); ++nextOverlap)
 		{
@@ -278,51 +295,64 @@ namespace Lucid
 	void World::State::UpdateContact(const ShapePair& _pair, UInt32& _next)
 	{
 		const UInt64 order = GetOrder(_pair.a, _pair.b);
-		for (; _next < previousContacts.Size() && GetOrder(previousContacts[_next].shapeA, previousContacts[_next].shapeB) < order; ++_next)
+		while (_next < previousContacts.Size() && GetOrder(previousContacts[_next].shapeA, previousContacts[_next].shapeB) < order)
 		{
-			LoseContact(previousContacts[_next], events);
+			_next = LosePair(previousContacts, _next, events);
 		}
-		const Contact* previous = nullptr;
+		const UInt32 previousStart = _next;
 		if (_next < previousContacts.Size() && GetOrder(previousContacts[_next].shapeA, previousContacts[_next].shapeB) == order)
 		{
-			previous = &previousContacts[_next++];
+			_next = GetPairEnd(previousContacts, _next);
 		}
+		const UInt32 previousEnd = _next;
 
 		const AttachedShape& a = shapes.Get(_pair.a);
 		const AttachedShape& b = shapes.Get(_pair.b);
 		if (!IsAnyActive(a.body, b.body))
 		{
-			if (previous != nullptr)
+			for (UInt32 i = previousStart; i < previousEnd; ++i)
 			{
-				contacts.Add(*previous);
+				contacts.Add(previousContacts[i]);
 			}
 			return;
 		}
 
-		Contact contact{ _pair.a, _pair.b };
+		const bool isMesh = a.desc.shape.type == ShapeType::Mesh || b.desc.shape.type == ShapeType::Mesh;
+		manifolds.Clear();
 		if (Overlaps(Expand(a.box, ContactMargin), b.box) && !AreJoined(a.body, b.body))
 		{
-			contact.manifold = Collide(a.desc.shape, a.pose, b.desc.shape, b.pose);
+			// 메시의 depth는 0이다
+			const Float32 sunkDepth = previousStart != previousEnd ? std::fmax(a.inner.depth, b.inner.depth) : 0.0f;
+			CollideAll(a.desc.shape, a.pose, b.desc.shape, b.pose, manifolds, sunkDepth);
 		}
-		if (contact.manifold.pointCount == 0)
+		if (manifolds.IsEmpty())
 		{
-			if (previous != nullptr)
+			if (previousStart != previousEnd)
 			{
-				LoseContact(*previous, events);
+				(void)LosePair(previousContacts, previousStart, events);
 			}
 			return;
 		}
 
-		// 같은 두 모양의 같은 점이면 지난 Step의 충격량에서 시작한다
-		if (previous != nullptr)
-		{
-			CopyImpulses(previous->manifold, contact.manifold);
-			contact.isTouching = previous->isTouching;
-			contact.approachSpeed = previous->approachSpeed;
-		}
 		WakeUp(a.body);
 		WakeUp(b.body);
-		contacts.Add(contact);
+		for (const Manifold& manifold : manifolds)
+		{
+			// 같은 두 모양의 같은 점이면 지난 Step의 충격량에서 시작한다
+			// 메시의 바닥과 벽에 함께 닿은 꼭짓점은 양쪽의 번호가 같으므로 방향으로 가려낸다
+			Contact contact{ _pair.a, _pair.b, manifold };
+			for (UInt32 i = previousStart; i < previousEnd; ++i)
+			{
+				const Contact& previous = previousContacts[i];
+				contact.isTouching = previous.isTouching;
+				contact.approachSpeed = previous.approachSpeed;
+				if (!isMesh || Vector3::Dot(previous.manifold.normal, manifold.normal) > SameSurface)
+				{
+					CopyImpulses(previous.manifold, contact.manifold);
+				}
+			}
+			contacts.Add(contact);
+		}
 	}
 
 	void World::State::UpdateOverlap(const ShapePair& _pair, UInt32& _next)
@@ -350,14 +380,16 @@ namespace Lucid
 	}
 
 	// 받치던 것이 사라졌을 수 있으므로 깨운다. 그러지 않으면 잠든 바디가 공중에 떠 있는다
-	void World::State::LoseContact(const Contact& _contact, DreamTL::Array<ContactEvent>& _outEvents)
+	UInt32 World::State::LosePair(const DreamTL::Array<Contact>& _contacts, UInt32 _first, DreamTL::Array<ContactEvent>& _outEvents)
 	{
-		WakeUp(shapes.Get(_contact.shapeA).body);
-		WakeUp(shapes.Get(_contact.shapeB).body);
-		if (_contact.isTouching)
+		const Contact& contact = _contacts[_first];
+		WakeUp(shapes.Get(contact.shapeA).body);
+		WakeUp(shapes.Get(contact.shapeB).body);
+		if (contact.isTouching)
 		{
-			AddEvent(ContactEventType::End, _contact.shapeA, _contact.shapeB, 0.0f, _outEvents);
+			AddEvent(ContactEventType::End, contact.shapeA, contact.shapeB, 0.0f, _outEvents);
 		}
+		return GetPairEnd(_contacts, _first);
 	}
 
 	void World::State::AddEvent(
@@ -439,16 +471,31 @@ namespace Lucid
 
 	void World::State::FindTouches()
 	{
-		for (Contact& contact : contacts)
+		for (UInt32 first = 0, end = 0; first < contacts.Size(); first = end)
 		{
-			for (UInt32 i = 0; i < contact.manifold.pointCount && !contact.isTouching; ++i)
+			// 쌍의 접촉이 여러 개여도 닿은 것은 한 번이다
+			end = GetPairEnd(contacts, first);
+			bool isTouching = false;
+			Float32 approachSpeed = 0.0f;
+			for (UInt32 i = first; i < end; ++i)
 			{
-				if (contact.manifold.points[i].normalImpulse > 0.0f)
+				const Contact& contact = contacts[i];
+				approachSpeed = std::fmax(approachSpeed, contact.approachSpeed);
+				for (UInt32 k = 0; k < contact.manifold.pointCount; ++k)
 				{
-					contact.isTouching = true;
-					AddEvent(ContactEventType::Begin, contact.shapeA, contact.shapeB, contact.approachSpeed, events);
+					isTouching |= contact.manifold.points[k].normalImpulse > 0.0f;
 				}
 			}
+			if (contacts[first].isTouching || !isTouching)
+			{
+				continue;
+			}
+			for (UInt32 i = first; i < end; ++i)
+			{
+				contacts[i].isTouching = true;
+				contacts[i].approachSpeed = approachSpeed;
+			}
+			AddEvent(ContactEventType::Begin, contacts[first].shapeA, contacts[first].shapeB, approachSpeed, events);
 		}
 	}
 
@@ -482,6 +529,43 @@ namespace Lucid
 				continue;
 			}
 
+			// 돌면서 두 끝의 상자 밖으로 부풀 수 있는 만큼 넓힌다
+			const Pose endPose = Pose{ GetOrigin(_body), _body.orientation }.TransformPose(shape.desc.localPose);
+			const AABB path = Expand(Combine(shape.box, ComputeAABB(shape.desc.shape, endPose)),
+				ContactMargin + shape.farthest * (1.0f - std::cos(angle * 0.5f)));
+
+			const Pose innerPose = shape.desc.localPose.TransformPose(shape.inner.localPose);
+			const auto stopAt = [&](const MovingShape& _target)
+			{
+				// 안쪽 모양까지 닿는 것만 막는다. 겉만 스친 것도 막으면 바닥을 이어 놓은 틈을 빠르게 지날 때 옆면에 걸린다
+				// 작은 물체는 바닥에 놓여 있기만 해도 안쪽 모양이 바닥에 가까우므로 그만큼 바짝 본다
+				const Impact inner = FindImpact(MovingShape{ shape.inner.shape, innerPose, sweep }, _target,
+					std::fmin(ImpactGap, shape.inner.depth * 0.25f));
+				if (!inner.isHit)
+				{
+					return;
+				}
+				if (inner.time == 0.0f)
+				{
+					// 안쪽까지 닿아 있던 것은 나가거나 미끄러지게 두고, 뚫고 들어간 만큼만 되돌린다
+					const Vector3 move = sweep.GetPose(1.0f).TransformPoint(innerPose.position)
+						- sweep.GetPose(0.0f).TransformPoint(innerPose.position) - _target.sweep.displacement;
+					const Float32 depth = Vector3::Dot(move, inner.normal);
+					if (depth > deepest)
+					{
+						deepest = depth;
+						deepestNormal = inner.normal;
+					}
+					return;
+				}
+
+				// 처음부터 가까웠으면 접촉이 막고 있었는데도 돌면서 빠져나간 것이다. 겉은 이미 닿아 있으니 안쪽 모양으로 세운다
+				const MovingShape outer{ shape.desc.shape, shape.desc.localPose, sweep };
+				const bool wasNear = FindImpact(outer, _target, ContactMargin).time == 0.0f;
+				const Float32 time = wasNear ? inner.time : FindImpact(outer, _target, ImpactGap).time;
+				earliest = std::fmin(earliest, time);
+			};
+
 			const auto check = [&](ShapeId _otherId)
 			{
 				const AttachedShape& other = shapes.Get(_otherId);
@@ -497,42 +581,28 @@ namespace Lucid
 					return;
 				}
 
-				// 안쪽 모양까지 닿는 것만 막는다. 겉만 스친 것도 막으면 바닥을 이어 놓은 틈을 빠르게 지날 때 옆면에 걸린다
-				// 작은 물체는 바닥에 놓여 있기만 해도 안쪽 모양이 바닥에 가까우므로 그만큼 바짝 본다
 				const Sweep otherSweep = MakeSweep(otherBody);
-				const MovingShape target{ other.desc.shape, other.desc.localPose, otherSweep };
-				const Pose innerPose = shape.desc.localPose.TransformPose(shape.inner.localPose);
-				const Impact inner = FindImpact(MovingShape{ shape.inner.shape, innerPose, sweep }, target,
-					std::fmin(ImpactGap, shape.inner.depth * 0.25f));
-				if (!inner.isHit)
+				if (other.desc.shape.type != ShapeType::Mesh)
 				{
-					return;
-				}
-				if (inner.time == 0.0f)
-				{
-					// 안쪽까지 닿아 있던 것은 나가거나 미끄러지게 두고, 뚫고 들어간 만큼만 되돌린다
-					const Vector3 move = sweep.GetPose(1.0f).TransformPoint(innerPose.position)
-						- sweep.GetPose(0.0f).TransformPoint(innerPose.position) - otherSweep.displacement;
-					const Float32 depth = Vector3::Dot(move, inner.normal);
-					if (depth > deepest)
-					{
-						deepest = depth;
-						deepestNormal = inner.normal;
-					}
+					stopAt(MovingShape{ other.desc.shape, other.desc.localPose, otherSweep });
 					return;
 				}
 
-				// 처음부터 가까웠으면 접촉이 막고 있었는데도 돌면서 빠져나간 것이다. 겉은 이미 닿아 있으니 안쪽 모양으로 세운다
-				const MovingShape outer{ shape.desc.shape, shape.desc.localPose, sweep };
-				const bool wasNear = FindImpact(outer, target, ContactMargin).time == 0.0f;
-				const Float32 time = wasNear ? inner.time : FindImpact(outer, target, ImpactGap).time;
-				earliest = std::fmin(earliest, time);
+				// 가운데가 뒤에서 출발한 삼각형은 막지 않는다
+				const TriangleMesh& mesh = *other.desc.shape.mesh;
+				const Vector3 middle = other.pose.InverseTransformPoint(sweep.GetPose(0.0f).TransformPoint(innerPose.position));
+				const Pose pathPose = other.pose.InverseTransformPose(Pose{ (path.min + path.max) * 0.5f });
+				TriangleShape triangleShape;
+				mesh.tree.Query(ComputeAABB(Shape::MakeBox((path.max - path.min) * 0.5f), pathPose), [&](UInt32 _index)
+				{
+					const MeshTriangle triangle(mesh, _index);
+					if (triangle.GetHeight(middle) > 0.0f)
+					{
+						stopAt(MovingShape{ triangleShape.Set(triangle), other.desc.localPose, otherSweep });
+					}
+				});
 			};
 
-			// 돌면서 두 끝의 상자 밖으로 부풀 수 있는 만큼 넓힌다
-			const Pose endPose = Pose{ GetOrigin(_body), _body.orientation }.TransformPose(shape.desc.localPose);
-			const AABB path = Expand(Combine(shape.box, ComputeAABB(shape.desc.shape, endPose)),
-				ContactMargin + shape.farthest * (1.0f - std::cos(angle * 0.5f)));
 			broadPhase.QueryStatic(path, check);
 			if (_body.isBullet)
 			{

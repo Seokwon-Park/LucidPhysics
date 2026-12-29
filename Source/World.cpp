@@ -93,6 +93,10 @@ namespace Lucid
 	{
 		LUCID_ASSERT(_desc.friction >= 0.0f && _desc.restitution >= 0.0f && _desc.restitution <= 1.0f);
 		RigidBody& body = state->bodies.Get(_id);
+		if (_desc.shape.type == ShapeType::Mesh && body.type != BodyType::Static)
+		{
+			return ShapeId();
+		}
 
 		AttachedShape shape;
 		shape.desc = _desc;
@@ -179,6 +183,13 @@ namespace Lucid
 		if (body.type == _type)
 		{
 			return;
+		}
+		for (const ShapeId id : body.shapes)
+		{
+			if (state->shapes.Get(id).desc.shape.type == ShapeType::Mesh)
+			{
+				return;
+			}
 		}
 
 		state->WakeUp(_id);             // Dynamic일 때만 묶음에서 빠질 수 있으므로 먼저 깨운다

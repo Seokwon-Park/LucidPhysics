@@ -4,6 +4,7 @@
 
 #include "Gjk.h"
 #include "SolverMath.h"
+#include "TriangleMesh.h"
 
 namespace Lucid
 {
@@ -115,6 +116,9 @@ namespace Lucid
 			inner.shape = Shape::MakeSphere(radius - inner.depth);
 			return inner;
 		}
+
+		case ShapeType::Mesh:
+			return InnerShape{};
 		}
 		LUCID_ASSERT(false);
 		return inner;
@@ -132,6 +136,11 @@ namespace Lucid
 				squared = std::fmax(squared, Vector3::Dot(offset, offset));
 			}
 			return std::sqrt(squared);
+		}
+
+		if (_shape.type == ShapeType::Mesh)
+		{
+			return Vector3::Max(_shape.mesh->bounds.max - center, center - _shape.mesh->bounds.min).Length();
 		}
 
 		// 원점에 대해 대칭이므로 _center의 반대쪽 끝이 가장 멀다

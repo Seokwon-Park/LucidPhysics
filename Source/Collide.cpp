@@ -76,12 +76,44 @@ namespace Lucid
 
 	Manifold Collide(const Shape& _a, const Pose& _poseA, const Shape& _b, const Pose& _poseB)
 	{
+		LUCID_ASSERT(_a.type != ShapeType::Mesh && _b.type != ShapeType::Mesh);
 		if (_a.type > _b.type)
 		{
 			return FlipManifold(Collide(_b, _poseB, _a, _poseA));
 		}
 
 		return Functions[static_cast<int>(_a.type)][static_cast<int>(_b.type)](_a, _poseA, _b, _poseB);
+	}
+
+	void CollideAll(const Shape& _a, const Pose& _poseA, const Shape& _b, const Pose& _poseB,
+		DreamTL::Array<Manifold>& _outManifolds, Float32 _sunkDepth)
+	{
+		_outManifolds.Clear();
+		const bool isMeshA = _a.type == ShapeType::Mesh;
+		const bool isMeshB = _b.type == ShapeType::Mesh;
+		if (isMeshA && isMeshB)
+		{
+			return;
+		}
+		if (isMeshA)
+		{
+			CollideMesh(_a, _poseA, _b, _poseB, _sunkDepth, _outManifolds);
+			return;
+		}
+		if (isMeshB)
+		{
+			CollideMesh(_b, _poseB, _a, _poseA, _sunkDepth, _outManifolds);
+			for (Manifold& manifold : _outManifolds)
+			{
+				manifold = FlipManifold(manifold);
+			}
+			return;
+		}
+		const Manifold manifold = Collide(_a, _poseA, _b, _poseB);
+		if (manifold.pointCount > 0)
+		{
+			_outManifolds.Add(manifold);
+		}
 	}
 
 	Manifold TransformManifold(const Manifold& _manifold, const Pose& _pose)

@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "TriangleMesh.h"
+
 namespace Lucid
 {
 	namespace
@@ -96,6 +98,60 @@ namespace Lucid
 		};
 	}
 
+	namespace
+	{
+		using PreciseVector = Daydream::Vector<3, double>;
+
+		PreciseVector ToPrecise(const Vector3& _v) { return PreciseVector(_v.x, _v.y, _v.z); }
+
+		// 광선과 삼각형의 세 변이 만드는 부피의 부호를 본다. 셋 다 같은 쪽이면 광선이 삼각형을 지난다 (Möller, Trumbore)
+		// 이웃한 두 삼각형은 함께 쓰는 변에서 부호만 정확히 반대인 값을 얻는다. 그래서 이음매로 광선이 새지 않는다
+		bool RayCastMesh(const TriangleMesh& _mesh, const Vector3& _origin, const Vector3& _direction, Float32 _maxDistance, RaySurface& _outSurface)
+		{
+			// 평평한 바닥의 상자는 두께가 없다. 계산 오차로 비껴가지 않게 광선을 조금 굵게 본다
+			const Vector3 size = Vector3::Max(_mesh.bounds.max - _origin, _origin - _mesh.bounds.min);
+			const Float32 thickness = size.Length() * 1e-6f;
+			const PreciseVector direction = ToPrecise(_direction);
+			Float32 maxDistance = _maxDistance;
+			bool isHit = false;
+			_mesh.tree.Cast(BoxPath(_origin, _direction, Vector3(thickness, thickness, thickness)), maxDistance, [&](UInt32 _index)
+			{
+				const TriangleMesh::Triangle& triangle = _mesh.triangles[_index];
+				PreciseVector corners[3];
+				for (int i = 0; i < 3; ++i)
+				{
+					corners[i] = ToPrecise(_mesh.vertices[triangle.vertices[i]]) - ToPrecise(_origin);
+				}
+
+				double total = 0.0;
+				PreciseVector point;
+				for (int i = 0; i < 3; ++i)
+				{
+					// 앞에서 보면 모두 0보다 크지 않다. 뒤에서 온 광선은 여기서 걸러진다
+					const double volume = PreciseVector::Dot(direction, PreciseVector::Cross(corners[i], corners[(i + 1) % 3]));
+					if (volume > 0.0)
+					{
+						return;
+					}
+					total += volume;
+					point += corners[(i + 2) % 3] * volume;
+				}
+				if (total == 0.0)
+				{
+					return;         // 광선이 면을 따라 지나간다
+				}
+				const Float32 distance = static_cast<Float32>(PreciseVector::Dot(point, direction) / total);
+				if (distance >= 0.0f && distance <= maxDistance)
+				{
+					isHit = true;
+					maxDistance = distance;
+					_outSurface = RaySurface{ distance, triangle.normal };
+				}
+			});
+			return isHit;
+		}
+	}
+
 	bool RayCastShape(const Shape& _shape, const Vector3& _origin, const Vector3& _direction, Float32 _maxDistance, RaySurface& _outSurface)
 	{
 		switch (_shape.type)
@@ -138,6 +194,9 @@ namespace Lucid
 			_outSurface = clipper.entry;
 			return clipper.entry.distance >= 0.0f;
 		}
+
+		case ShapeType::Mesh:
+			return RayCastMesh(*_shape.mesh, _origin, _direction, _maxDistance, _outSurface);
 		}
 		LUCID_ASSERT(false);
 		return false;

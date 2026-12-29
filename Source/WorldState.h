@@ -61,7 +61,9 @@ namespace Lucid
 		void FindContacts();
 		void UpdateContact(const ShapePair& _pair, UInt32& _next);
 		void UpdateOverlap(const ShapePair& _pair, UInt32& _next);
-		void LoseContact(const Contact& _contact, DreamTL::Array<ContactEvent>& _outEvents);
+
+		// 메시와의 접촉은 한 쌍이 여러 개일 수 있고 나란히 놓인다. _first부터 같은 쌍을 모두 잃고, 다음 쌍의 자리를 돌려준다
+		UInt32 LosePair(const DreamTL::Array<Contact>& _contacts, UInt32 _first, DreamTL::Array<ContactEvent>& _outEvents);
 		void AddEvent(ContactEventType _type, ShapeId _a, ShapeId _b, Float32 _approachSpeed, DreamTL::Array<ContactEvent>& _outEvents);
 
 		void PrepareSolvers();
@@ -85,6 +87,7 @@ namespace Lucid
 		// 아래는 Step 안에서만 쓴다. 매번 할당하지 않으려고 남겨 둔다
 		DreamTL::Array<Contact> previousContacts;
 		DreamTL::Array<ShapePair> previousOverlaps;
+		DreamTL::Array<Manifold> manifolds;
 		Islands islands;
 		DreamTL::Array<Float32> islandSleepTimes;
 		DreamTL::Array<BodyId> islandBodies;

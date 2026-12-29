@@ -34,10 +34,11 @@ namespace Lucid
 		Vector3 point;                  // B의 표면
 	};
 
-	// 두 모양이 _gap만큼 가까워지는 첫 순간
+	// 볼록한 두 모양이 _gap만큼 가까워지는 첫 순간
 	[[nodiscard]] Impact FindImpact(const MovingShape& _a, const MovingShape& _b, Float32 _gap);
 
-	// 모양 안쪽의 더 작은 모양. 이것까지 닿으면 건너뛸 수 있을 만큼 깊이 들어간 것이다
+	// 모양 안쪽의 더 작은 모양. 메시는 속이 없어서 비어 있다
+	// 이것까지 닿으면 건너뛸 수 있을 만큼 깊이 들어간 것이다
 	struct InnerShape
 	{
 		Shape shape;

@@ -65,6 +65,7 @@ namespace Lucid
 
 		// 밀지 않고 겹친 것만 알려 준다 (GetContactEvents). 바디의 질량에 더하지 않는다
 		// 센서끼리와 둘 다 Static인 것은 찾지 않는다. 한 Step에 지나쳐 버린 것은 놓친다
+		// Mesh는 속이 없어서 껍데기에 닿아 있는 동안만 겹친 것이다
 		bool isSensor = false;
 		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다
 	};
@@ -105,6 +106,7 @@ namespace Lucid
 		[[nodiscard]] BodyDesc GetBodyDesc(BodyId _id) const;           // 지금 값으로 채운 것
 
 		// 붙이거나 뗄 때마다 바디의 질량을 남은 모양들의 합으로 다시 계산한다
+		// Mesh는 Static에만 붙는다. 아니면 붙이지 않고 비어 있는 번호를 돌려준다
 		[[nodiscard]] ShapeId AddShape(BodyId _id, const ShapeDesc& _desc);
 		bool RemoveShape(ShapeId _id);          // 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
 		[[nodiscard]] bool IsValid(ShapeId _id) const;
@@ -124,6 +126,7 @@ namespace Lucid
 
 		// 조인트는 그대로 남는다. 이은 바디가 둘 다 Dynamic이 아닌 동안만 쉰다
 		// Kinematic이나 Static이 되면 멈춘다. 그러지 않으면 떨어지던 속도로 끝없이 간다
+		// Mesh가 붙어 있으면 바꾸지 않고 Static으로 남는다
 		void SetBodyType(BodyId _id, BodyType _type);
 		void SetDamping(BodyId _id, Float32 _linear, Float32 _angular);
 		void SetGravityScale(BodyId _id, Float32 _scale);
@@ -169,6 +172,7 @@ namespace Lucid
 
 		// 지난 Step이 시작할 때의 자세에서 닿았거나 닿기 직전인 모양들. 충격량은 그 Step에서 준 것이다
 		// 잠든 바디의 접촉은 잠들 때의 것이 그대로 남아 있다
+		// Mesh와는 닿은 방향마다 하나씩이라 같은 쌍이 여러 번 나올 수 있다. 이벤트는 쌍마다 한 번만 나온다
 		// 둘 다 Dynamic이 아니거나 같은 바디에 붙은 모양끼리는 찾지 않는다. 조인트로 이은 바디끼리도 collideConnected가 아니면 마찬가지다
 		[[nodiscard]] const DreamTL::Array<Contact>& GetContacts() const;
 
@@ -178,6 +182,7 @@ namespace Lucid
 
 		// 아래 질의들은 지금 자세에서 찾고 아무것도 바꾸지 않는다. World를 바꾸는 함수와 겹치지만 않으면 여러 스레드에서 불러도 된다
 		// 광선이 모양 안에서 시작하면 그 모양은 맞지 않는다. 자기 몸 안에서 쏴도 자기가 맞지 않는다
+		// Mesh의 뒷면은 맞지 않는다. 미는 모양으로 Mesh를 주면 아무것도 찾지 않는다
 
 		[[nodiscard]] bool RayCastClosest(const Ray& _ray, RayHit& _outHit, const QueryFilter& _filter = {}) const;
 		[[nodiscard]] bool RayCastAny(const Ray& _ray, const QueryFilter& _filter = {}) const;                  // 있는지만 본다. 더 빠르다

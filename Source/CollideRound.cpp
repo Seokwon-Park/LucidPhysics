@@ -326,6 +326,84 @@ namespace Lucid
 		return TransformManifold(result, _pose);
 	}
 
+	Manifold CollideTriangleRound(const MeshTriangle& _triangle, const Shape& _round, const Pose& _roundPose, bool& _outIsBeside)
+	{
+		_outIsBeside = false;
+		const Vector3 start = _roundPose.TransformPoint(Vector3(0.0f, -_round.halfHeight, 0.0f));
+		const Vector3 end = _roundPose.TransformPoint(Vector3(0.0f, _round.halfHeight, 0.0f));
+
+		// 뼈대의 양 끝에서 삼각형까지, 뼈대에서 세 변까지 중 가장 가까운 것
+		SegmentPair closest{ _triangle.FindClosest(start), start };
+		Float32 distance = (closest.pointB - closest.pointA).Length();
+		const auto consider = [&](const SegmentPair& _pair)
+		{
+			const Float32 length = (_pair.pointB - _pair.pointA).Length();
+			if (length < distance)
+			{
+				closest = _pair;
+				distance = length;
+			}
+		};
+		if (_round.halfHeight > 0.0f)
+		{
+			consider(SegmentPair{ _triangle.FindClosest(end), end });
+			for (int i = 0; i < 3; ++i)
+			{
+				consider(FindClosestOnSegments(_triangle.corners[i], _triangle.corners[(i + 1) % 3], start, end));
+			}
+
+			// 뼈대가 삼각형을 꿰뚫었는지
+			const Float32 startHeight = _triangle.GetHeight(start);
+			const Float32 endHeight = _triangle.GetHeight(end);
+			if (startHeight * endHeight < 0.0f)
+			{
+				const Vector3 crossing = start + (end - start) * (startHeight / (startHeight - endHeight));
+				consider(SegmentPair{ _triangle.FindClosest(crossing), crossing });
+			}
+		}
+		if (distance > _round.radius + ContactMargin)
+		{
+			return Manifold{};
+		}
+
+		const bool isPierced = distance < MinCoreDistance;
+		const Vector3 normal = isPierced ? _triangle.normal : (closest.pointB - closest.pointA) / distance;
+		const bool isExposed = !isPierced && _triangle.IsExposed(closest.pointA, normal);
+		const Polytope polytope(_triangle);
+		if (!isExposed || Vector3::Dot(normal, _triangle.normal) > FaceAlignment)
+		{
+			const Manifold result = MakeFaceContact(polytope, 0, start, end, _round.radius);
+			Float32 separation = 0.0f;
+			for (UInt32 i = 0; i < result.pointCount; ++i)
+			{
+				separation = std::fmin(separation, result.points[i].separation);
+			}
+			const bool isBeside = !isPierced && IsBesideTriangle(separation, distance - _round.radius);
+			if (result.pointCount > 0 && (!isBeside || !isExposed))
+			{
+				_outIsBeside = isBeside;
+				return result;
+			}
+		}
+		if (!isExposed)
+		{
+			return Manifold{};
+		}
+
+		const UInt32 edge = FindSupportEdge(polytope, normal);
+		Manifold result = MakeParallelContact(polytope.GetStart(edge), polytope.GetEnd(edge), 0.0f,
+			start, end, _round.radius, normal, PackEdgeId(edge, 0));
+		if (result.pointCount == 0)
+		{
+			AddPoint(result, closest.pointA, 0.0f, _round.radius, distance, PackEdgeId(0, ClosestPoint));
+		}
+		for (UInt32 i = 0; i < result.pointCount; ++i)
+		{
+			result.points[i].featureId = MixTriangle(result.points[i].featureId, _triangle.index);
+		}
+		return result;
+	}
+
 	Manifold CollideCapsuleHull(const Shape& _capsule, const Pose& _capsulePose, const Shape& _hull, const Pose& _hullPose)
 	{
 		return FlipManifold(CollidePolytopeCapsule(_hull, _hullPose, _capsule, _capsulePose));

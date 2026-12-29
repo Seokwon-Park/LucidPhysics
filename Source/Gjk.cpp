@@ -3,6 +3,8 @@
 #include <cmath>
 #include <limits>
 
+#include "TriangleMesh.h"
+
 // A의 점에서 B의 점을 뺀 벡터를 모두 모으면 볼록한 모양이 되고, 원점에서 그 모양까지의 거리가 A와 B의 거리다
 // 이 모양을 만들지 않고, 한 방향으로 가장 먼 점만 물어보면서 원점에 가까워진다
 //
@@ -251,6 +253,22 @@ namespace Lucid
 
 	bool AreOverlapping(const Shape& _a, const Pose& _poseA, const Shape& _b, const Pose& _poseB)
 	{
-		return GjkDistance(_a, _b, _poseA.InverseTransformPose(_poseB)).distance <= _a.radius + _b.radius;
+		if (_b.type == ShapeType::Mesh)
+		{
+			return _a.type != ShapeType::Mesh && AreOverlapping(_b, _poseB, _a, _poseA);
+		}
+		const Pose bInA = _poseA.InverseTransformPose(_poseB);
+		if (_a.type == ShapeType::Mesh)
+		{
+			TriangleShape shape;
+			bool isOverlapping = false;
+			_a.mesh->tree.Query(ComputeAABB(_b, bInA), [&](UInt32 _index)
+			{
+				isOverlapping = isOverlapping
+					|| GjkDistance(shape.Set(MeshTriangle(*_a.mesh, _index)), _b, bInA).distance <= _b.radius;
+			});
+			return isOverlapping;
+		}
+		return GjkDistance(_a, _b, bInA).distance <= _a.radius + _b.radius;
 	}
 }

@@ -1,5 +1,6 @@
 #include "Collide.h"
 
+#include <cmath>
 #include <limits>
 
 #include "ClipFace.h"
@@ -97,6 +98,39 @@ namespace Lucid
 						best.normal = normal;
 						best.indexA = i;
 						best.indexB = j;
+					}
+				}
+			}
+			return best;
+		}
+
+		// 모서리끼리의 외적을 가려내지 않고 모두 본다. 가장 얕은 것의 거리. 느리므로 의심스러울 때만 부른다
+		Float32 FindShallowestCross(const Polytope& _a, const Polytope& _b, const Pose& _bInA)
+		{
+			Float32 best = -std::numeric_limits<Float32>::max();
+			for (UInt32 j = 0; j < _b.edgeCount; ++j)
+			{
+				if (_b.edges[j].twin < j)
+				{
+					continue;
+				}
+				const Vector3 directionB = Quaternion::RotateVector(_bInA.orientation, _b.GetEnd(j) - _b.GetStart(j));
+				for (UInt32 i = 0; i < _a.edgeCount; ++i)
+				{
+					const Vector3 directionA = _a.GetEnd(i) - _a.GetStart(i);
+					const Vector3 cross = Vector3::Cross(directionA, directionB);
+					const Float32 length = cross.Length();
+					if (_a.edges[i].twin < i || length <= 0.01f * directionA.Length() * directionB.Length())
+					{
+						continue;
+					}
+					for (const Float32 side : { 1.0f, -1.0f })
+					{
+						const Vector3 normal = cross * (side / length);
+						const Vector3& supportA = _a.vertices[_a.FindSupport(normal)];
+						const Vector3 directionInB = Quaternion::RotateVector(_bInA.orientation.Conjugate(), normal * -1.0f);
+						const Vector3 supportB = _bInA.TransformPoint(_b.vertices[_b.FindSupport(directionInB)]);
+						best = std::fmax(best, Vector3::Dot(supportB - supportA, normal));
 					}
 				}
 			}
@@ -203,5 +237,74 @@ namespace Lucid
 			return FlipManifold(TransformManifold(MakeFaceContact(b, a, aInB, faceB.indexA, FeatureKind::FaceB), _poseB));
 		}
 		return TransformManifold(MakeFaceContact(a, b, bInA, faceA.indexA, FeatureKind::FaceA), _poseA);
+	}
+
+	// 위와 같은 방법이다. 떨어져 있는지는 모든 방향으로 보지만, 밀어내는 방향은 메시의 바깥쪽에서만 고른다
+	Manifold CollideTrianglePolytope(const MeshTriangle& _triangle, const Polytope& _other, const Pose& _pose, bool& _outIsBeside)
+	{
+		_outIsBeside = false;
+		const Polytope triangle(_triangle);
+		const Pose meshInOther = _pose.InverseTransformPose(Pose());
+
+		const Axis front = FindFaceAxis(triangle, _other, _pose);
+		if (front.separation > ContactMargin)
+		{
+			return Manifold{};
+		}
+
+		Axis face;
+		Float32 shallowest = front.separation;
+		for (UInt32 i = 0; i < _other.faceCount; ++i)
+		{
+			const Vector3 normal = Quaternion::RotateVector(_pose.orientation, _other.faces[i].normal);
+			const Vector3& support = triangle.vertices[triangle.FindSupport(normal * -1.0f)];
+			const Float32 separation = Vector3::Dot(normal, support - _pose.position) - _other.faces[i].offset;
+			if (separation > ContactMargin)
+			{
+				return Manifold{};
+			}
+			shallowest = std::fmax(shallowest, separation);
+			if (separation > face.separation && _triangle.IsExposedAlong(normal * -1.0f))
+			{
+				face.separation = separation;
+				face.indexA = i;
+			}
+		}
+
+		const Axis edge = FindEdgeAxis(_other, triangle, meshInOther);
+		if (edge.separation > ContactMargin)
+		{
+			return Manifold{};
+		}
+
+		const bool isOtherFace = face.separation > front.separation + AxisTolerance;
+		const Float32 faceSeparation = isOtherFace ? face.separation : front.separation;
+		const bool isEdge = edge.separation > faceSeparation + AxisTolerance;
+		const Float32 separation = isEdge ? edge.separation : faceSeparation;
+		_outIsBeside = IsBesideTriangle(separation, shallowest)
+			|| (IsBesideTriangle(separation, 0.0f) && IsBesideTriangle(separation, FindShallowestCross(_other, triangle, meshInOther)));
+
+		Manifold result;
+		if (isEdge)
+		{
+			result = FlipManifold(TransformManifold(MakeEdgeContact(_other, triangle, meshInOther, edge), _pose));
+		}
+		else if (isOtherFace)
+		{
+			result = FlipManifold(TransformManifold(MakeFaceContact(_other, triangle, meshInOther, face.indexA, FeatureKind::FaceB), _pose));
+		}
+		else
+		{
+			result = MakeFaceContact(triangle, _other, _pose, 0, FeatureKind::FaceA);
+		}
+
+		// 상대의 꼭짓점이 면에 닿은 것은 어느 삼각형에서든 같은 번호로 둔다. 미끄러져 이음매를 넘어도 같은 점으로 이어진다
+		for (UInt32 i = 0; i < result.pointCount; ++i)
+		{
+			UInt32& id = result.points[i].featureId;
+			const bool isCorner = id >> 30 == static_cast<UInt32>(FeatureKind::FaceA) && (id & 63) == 0;
+			id = isCorner ? id : MixTriangle(id, _triangle.index);
+		}
+		return result;
 	}
 }

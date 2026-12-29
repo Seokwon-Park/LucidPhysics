@@ -8,5 +8,6 @@
 #include "Pose.h"
 #include "Query.h"
 #include "Shape.h"
+#include "TriangleMesh.h"
 #include "Types.h"
 #include "World.h"
