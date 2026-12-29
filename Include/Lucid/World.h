@@ -147,7 +147,15 @@ namespace Lucid
 		void SetHingeMotor(JointId _id, Float32 _speed, Float32 _maxTorque);
 		[[nodiscard]] Float32 GetHingeAngle(JointId _id) const;         // 라디안. 한계가 없으면 -π~π
 
-		// 지난 Step에서 이은 점을 붙들고 있으려고 B를 민 힘. 월드 좌표, N. A는 반대로 밀렸다
+		// Slider만 받는다
+		void SetSliderMotor(JointId _id, Float32 _speed, Float32 _maxForce);
+		[[nodiscard]] Float32 GetSliderDistance(JointId _id) const;     // 만들 때의 자리에서 axis로 간 거리
+
+		// Ball만 받는다. 라디안. 한계가 없어도 잴 수 있다
+		[[nodiscard]] Float32 GetConeAngle(JointId _id) const;          // 두 바디에 붙은 axis가 벌어진 각도, 0~π
+		[[nodiscard]] Float32 GetTwistAngle(JointId _id) const;         // axis로 비틀린 각도
+
+		// 지난 Step에서 이은 점을 붙들고 있으려고 B를 민 힘. Slider면 모터와 한계의 힘도 들어 있다. 월드 좌표, N. A는 반대로 밀렸다
 		[[nodiscard]] Vector3 GetJointForce(JointId _id) const;
 
 		// 닿거나 조인트로 이어진 Dynamic들은 모두 0.5초 동안 거의 멈춰 있으면 함께 잠든다. 하나가 깨면 모두 깬다

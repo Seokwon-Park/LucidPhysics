@@ -6,6 +6,13 @@
 
 namespace Lucid
 {
+	// 축 하나에 준 충격량
+	struct AxisImpulses
+	{
+		Float32 motor = 0.0f;
+		Float32 limits[2] = {};             // 아래 한계, 위 한계
+	};
+
 	// 위치는 바디 원점, 방향은 바디 좌표 기준이다
 	struct Joint
 	{
@@ -20,8 +27,8 @@ namespace Lucid
 		// 지난번에 준 충격량. 다음에 풀 때 여기서 시작한다. 월드 좌표이고 B가 받은 쪽이다
 		Vector3 linearImpulse;
 		Vector3 angularImpulse;
-		Float32 motorImpulse = 0.0f;
-		Float32 limitImpulses[2] = {};      // 아래 한계, 위 한계
+		AxisImpulses axisImpulses[2];
+		Vector3 coneAxis;                   // Ball만. 지난번에 벌어진 쪽
 
 		Vector3 totalLinearImpulse;         // Step 전체에서 준 값
 	};
@@ -30,7 +37,9 @@ namespace Lucid
 	void ClearImpulses(Joint& _joint);
 
 	// 만들 때의 자세에서 axis로 얼마나 돌았는지. 한계가 있으면 그 가운데에서 ±π, 없으면 0에서 ±π 안의 값이다
-	[[nodiscard]] Float32 ComputeHingeAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b);
+	[[nodiscard]] Float32 ComputeTwistAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b);
+	[[nodiscard]] Float32 ComputeConeAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b);
+	[[nodiscard]] Float32 ComputeSliderDistance(const Joint& _joint, const RigidBody& _a, const RigidBody& _b);
 
 	// 이은 자리가 벌어지지 않도록 속도를 고친다. 방법은 ContactSolver와 같고, 같은 반복 안에서 번갈아 푼다
 	//
@@ -49,6 +58,22 @@ namespace Lucid
 		void AddTotals();
 
 	private:
+		// 모터와 한계가 있는 축. 값이 커지는 쪽이 +다. Slider는 거리, 나머지는 각도
+		struct Axis
+		{
+			Vector3 direction;
+			Float32 mass = 0.0f;
+			Float32 maxMotorImpulse = 0.0f;
+			Float32 softness = 0.0f;
+			bool hasLimit = false;
+			Float32 gaps[2] = {};           // 한계까지 남은 만큼. 음수면 넘었다
+			Float32 corrections[2] = {};
+
+			// Slider만. 축으로 1만큼 밀 때 옆으로 벌어지거나 돌지 않게 함께 줄 것까지 더한 충격량
+			Vector3 push;
+			Vector3 pushTurn;
+		};
+
 		struct Constraint
 		{
 			Joint* joint = nullptr;
@@ -56,7 +81,7 @@ namespace Lucid
 			RigidBody* b = nullptr;
 
 			// 아래는 Prepare가 바디의 지금 자세로 채운다
-			Vector3 armA;                   // 질량중심에서 이은 점까지, 월드 좌표
+			Vector3 armA;                   // 질량중심에서 이은 점까지, 월드 좌표. Slider는 둘 다 B 쪽 점까지다
 			Vector3 armB;
 
 			// 속도에 곱하면 그 속도를 없애는 충격량이 된다. 막지 않는 방향은 0으로 만든다
@@ -74,19 +99,28 @@ namespace Lucid
 			Float32 impulseScale = 0.0f;
 			Float32 errorRate = 0.0f;
 
-			// Hinge만
-			Vector3 axis;
-			Float32 axisMass = 0.0f;
-			Float32 maxMotorImpulse = 0.0f;
-			Float32 limitGaps[2] = {};      // 한계까지 남은 각도. 음수면 넘었다
-			Float32 limitCorrections[2] = {};
+			// 충격량 1마다 봐주는 속도. 축을 잠근 바디를 이을 때만 0보다 크다
+			Float32 linearSoftness = 0.0f;
+			Float32 angularSoftness = 0.0f;
+			Axis axes[2];                   // Ball은 비틀림과 벌어짐, Hinge와 Slider는 하나
+			UInt32 axisCount = 0;
 		};
 
 		void PrepareRotation(Constraint& _constraint, Float32 _deltaTime);
 		void PrepareHinge(Constraint& _constraint, const Matrix3x3& _response, Float32 _deltaTime);
+		void PrepareSlider(Constraint& _constraint, const Matrix3x3& _pointFromTurn, Float32 _deltaTime);
+		void PrepareBallLimits(Constraint& _constraint, const Matrix3x3& _response);
+		static Axis& AddAxis(Constraint& _constraint, const Vector3& _direction, Float32 _inverseMass, Float32 _softness, Float32 _maxMotorImpulse);
+		static void SetLimit(Axis& _axis, Float32 _lowerGap, Float32 _upperGap);
+
 		void SolveVelocity(Constraint& _constraint);
-		void SolveHinge(Constraint& _constraint);
+		void SolveTurn(Constraint& _constraint);
+		void SolveAxes(Constraint& _constraint);
 		void SolveCorrection(Constraint& _constraint);
+		void SolveTurnCorrection(Constraint& _constraint);
+		void SolveAxisCorrections(Constraint& _constraint);
+		void ApplyAxis(Constraint& _constraint, const Axis& _axis, Float32 _impulse);
+		void ApplyAxisCorrection(Constraint& _constraint, const Axis& _axis, Float32 _impulse);
 		void ApplyTurn(Constraint& _constraint, const Vector3& _impulse);
 		void ApplyTurnCorrection(Constraint& _constraint, const Vector3& _impulse);
 

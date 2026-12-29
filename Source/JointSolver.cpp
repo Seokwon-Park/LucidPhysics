@@ -20,6 +20,15 @@ namespace Lucid
 		// 스프링은 한 번 출렁이는 동안 적어도 이만큼 나눠 계산해야 한다. 그보다 빠른 것은 이만큼으로 늦춘다
 		constexpr Float32 MinStepsPerCycle = 4.0f;
 
+		constexpr Float32 NoLimit = 1e10f;
+
+		// 축을 잠근 바디는 거의 못 움직이는 방향이 생긴다. 억지로 맞추면 충격량이 끝없이 커져 튕겨 나가므로 조금 무르게 푼다
+		// 무르기(softness)는 충격량 1마다 봐주는 속도다. 팔이 길면 float으로 구한 작은 값을 믿을 수 없어, 행렬 크기의 이만큼은 늘 더한다
+		constexpr Float32 MinFreedomRatio = 1e-3f;
+
+		// 1 + cos(기운 각도)가 이보다 작으면 비틀림을 재지 않는다. 약 170도
+		constexpr Float32 MinBend = 0.015f;
+
 		// v * Outer(a, b) == Dot(v, a) * b
 		Matrix3x3 Outer(const Vector3& _a, const Vector3& _b)
 		{
@@ -35,9 +44,8 @@ namespace Lucid
 			return IsLocked(_body.linearLock) || IsLocked(_body.angularLock);
 		}
 
-		// 축을 잠그면 아무리 밀어도 움직이지 않는 방향이 생겨 역행렬이 없다. 움직일 수 있는 방향만 골라 역수를 구한다
-		// _matrix는 대칭이고, 고유값이 _minimum보다 큰 방향만 남긴다. 버린 방향으로 쌓인 충격량도 지운다
-		Matrix3x3 InvertFree(Matrix3x3 _matrix, Float32 _minimum, Vector3& _impulse)
+		// 대칭인 _matrix의 대각선에 _softness를 더한 역행렬. 음수인 고유값은 계산 오차이므로 0으로 본다
+		Matrix3x3 InvertSoft(Matrix3x3 _matrix, Float32 _softness)
 		{
 			// 야코비 회전. 대각선 밖의 가장 큰 값을 하나씩 지운다. 3x3은 몇 번이면 끝난다. axes의 행이 고유벡터다
 			Matrix3x3 axes;
@@ -62,22 +70,15 @@ namespace Lucid
 			}
 
 			Matrix3x3 result = Matrix3x3::Zero();
-			Vector3 kept;
 			for (int i = 0; i < 3; ++i)
 			{
-				if (_matrix[i][i] > _minimum)
-				{
-					const Vector3 axis(axes[i][0], axes[i][1], axes[i][2]);
-					result = result + Outer(axis, axis) * (1.0f / _matrix[i][i]);
-					kept += axis * Vector3::Dot(_impulse, axis);
-				}
+				const Vector3 axis(axes[i][0], axes[i][1], axes[i][2]);
+				result = result + Outer(axis, axis) * (1.0f / (std::fmax(_matrix[i][i], 0.0f) + _softness));
 			}
-			_impulse = kept;
 			return result;
 		}
 
-		// 회전의 MinLinearFreedom. 충격량이 이보다 덜 먹히는 방향은 풀지 않는다. 억지로 풀면 다른 축으로 아주 빠르게 돈다
-		// 잠그지 않은 바디를 이은 점에 매달고 가장 돌리기 힘든 축으로 돌릴 때와 견준다
+		// 회전의 MinLinearFreedom. 잠그지 않은 바디를 이은 점에 매달고 가장 돌리기 힘든 축으로 돌릴 때와 견준다
 		Float32 GetMinTurn(const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB)
 		{
 			constexpr Float32 MinAngularFreedom = 0.01f;
@@ -90,22 +91,38 @@ namespace Lucid
 			return (getTurn(_a, _armA) + getTurn(_b, _armB)) * MinAngularFreedom;
 		}
 
-		// 이은 점의 상대 속도를 세 방향 모두 없애는 질량
-		Matrix3x3 ComputePointMass(
-			const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB, Vector3& _impulse)
+		// 이은 점에 준 충격량을 그 점의 상대 속도로 바꾸는 행렬
+		Matrix3x3 ComputePointResponse(const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB)
 		{
 			// 충격량 → 회전 → 그 점의 속도. x * Skew(arm) == arm × x이므로 두 번째 외적에서 부호가 뒤집힌다
 			const Matrix3x3 skewA = Matrix3x3::CreateSkew(_armA);
 			const Matrix3x3 skewB = Matrix3x3::CreateSkew(_armB);
-			const Matrix3x3 k = Matrix3x3::CreateDiagonal(_a.axisInverseMass + _b.axisInverseMass)
+			return Matrix3x3::CreateDiagonal(_a.axisInverseMass + _b.axisInverseMass)
 				- skewA * _a.inverseInertiaWorld * skewA - skewB * _b.inverseInertiaWorld * skewB;
-			return HasLock(_a) || HasLock(_b)
-				? InvertFree(k, (_a.inverseMass + _b.inverseMass) * MinLinearFreedom, _impulse) : k.Inversed();
 		}
 
-		// _axis에 수직인 회전만 없애는 질량. _response는 회전 충격량을 상대 각속도로 바꾸는 행렬이다.
-		// _axis로 도는 속도에는 0을 곱한다
-		Matrix3x3 ComputeSwingMass(const Matrix3x3& _response, const Vector3& _axis)
+		Float32 GetSize(const Matrix3x3& _matrix)
+		{
+			return _matrix[0][0] + _matrix[1][1] + _matrix[2][2];
+		}
+
+		Float32 GetPointSoftness(const RigidBody& _a, const RigidBody& _b, const Matrix3x3& _response)
+		{
+			if (!HasLock(_a) && !HasLock(_b))
+			{
+				return 0.0f;
+			}
+			return std::fmax((_a.inverseMass + _b.inverseMass) * MinLinearFreedom, GetSize(_response) * MinFreedomRatio);
+		}
+
+		// 세 방향의 속도를 모두 없애는 질량
+		Matrix3x3 ComputeMass(const Matrix3x3& _response, Float32 _softness)
+		{
+			return _softness > 0.0f ? InvertSoft(_response, _softness) : _response.Inversed();
+		}
+
+		// _axis에 수직인 속도만 없애는 질량. _response는 충격량을 상대 속도로 바꾸는 행렬이다. _axis 쪽 속도에는 0을 곱한다
+		Matrix3x3 ComputeSideMass(const Matrix3x3& _response, const Vector3& _axis)
 		{
 			const Vector3 helper = std::abs(_axis.x) < 0.57f ? Vector3(1.0f, 0.0f, 0.0f) : Vector3(0.0f, 1.0f, 0.0f);
 			const Vector3 u = Vector3::Cross(_axis, helper).Normalized();
@@ -117,9 +134,21 @@ namespace Lucid
 			const Float32 determinant = uu * vv - uv * uv;
 			if (determinant <= uu * vv * std::numeric_limits<Float32>::epsilon())
 			{
-				return Matrix3x3::Zero();       // 둘 다 돌 수 없다
+				return Matrix3x3::Zero();       // 둘 다 움직일 수 없다
 			}
 			return (Outer(u, u) * vv - (Outer(u, v) + Outer(v, u)) * uv + Outer(v, v) * uu) * (1.0f / determinant);
+		}
+
+		// 위와 같고 축을 잠근 바디도 받는다. _axis 쪽으로 쌓인 충격량은 지운다
+		Matrix3x3 ComputeSideMass(const Matrix3x3& _response, const Vector3& _axis, Float32 _softness, Vector3& _impulse)
+		{
+			_impulse -= _axis * Vector3::Dot(_impulse, _axis);
+			if (_softness <= 0.0f)
+			{
+				return ComputeSideMass(_response, _axis);
+			}
+			const Matrix3x3 removeAxis = Matrix3x3() - Outer(_axis, _axis);
+			return removeAxis * InvertSoft(removeAxis * _response * removeAxis, _softness) * removeAxis;
 		}
 
 		// 만들 때의 방향에서 틀어진 회전. 월드 좌표
@@ -131,6 +160,33 @@ namespace Lucid
 		Vector3 GetArm(const RigidBody& _body, const Vector3& _localAnchor)
 		{
 			return Quaternion::RotateVector(_body.orientation, _localAnchor - _body.massData.localCenter);
+		}
+
+		// A의 이은 점에서 B의 이은 점까지
+		Vector3 GetGap(const Joint& _joint, const RigidBody& _a, const RigidBody& _b)
+		{
+			return (_b.centerOfMass - _a.centerOfMass) + (GetArm(_b, _joint.localAnchorB) - GetArm(_a, _joint.localAnchorA));
+		}
+
+		Vector3 GetAxisA(const Joint& _joint, const RigidBody& _a)
+		{
+			return Quaternion::RotateVector(_a.orientation, _joint.localAxisA);
+		}
+
+		Vector3 GetAxisB(const Joint& _joint, const RigidBody& _b)
+		{
+			return Quaternion::RotateVector(_b.orientation, _joint.localAxisB);
+		}
+
+		bool HoldsTurn(const JointDesc& _settings)
+		{
+			return _settings.type == JointType::Hinge || _settings.type == JointType::Fixed || _settings.type == JointType::Slider;
+		}
+
+		// 축의 + 쪽으로 준 충격량
+		Float32 GetSum(const AxisImpulses& _impulses)
+		{
+			return _impulses.motor + _impulses.limits[0] - _impulses.limits[1];
 		}
 
 		Vector3 ComputeCorrectionSpeed(const Vector3& _error, Float32 _deltaTime)
@@ -175,22 +231,34 @@ namespace Lucid
 	{
 		_joint.linearImpulse = Vector3();
 		_joint.angularImpulse = Vector3();
-		_joint.motorImpulse = 0.0f;
-		_joint.limitImpulses[0] = 0.0f;
-		_joint.limitImpulses[1] = 0.0f;
+		_joint.axisImpulses[0] = AxisImpulses();
+		_joint.axisImpulses[1] = AxisImpulses();
 		_joint.totalLinearImpulse = Vector3();
 	}
 
-	Float32 ComputeHingeAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b)
+	Float32 ComputeTwistAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b)
 	{
 		const Quaternion turn = GetTurn(_joint, _a, _b);
-		const Vector3 axis = Quaternion::RotateVector(_a.orientation, _joint.localAxisA);
+		const Vector3 axis = GetAxisA(_joint, _a);
 		const Float32 angle = 2.0f * std::atan2(Vector3::Dot(Vector3(turn.x, turn.y, turn.z), axis), turn.w);
 
 		// 한 바퀴를 넘으면 값이 끊긴다. 끊기는 곳을 허용 범위의 정반대에 두어 한계를 조금 넘어도 반대쪽 한계로 보이지 않게 한다
 		const JointDesc& settings = _joint.settings;
 		const Float32 middle = settings.enableLimit ? (settings.lowerAngle + settings.upperAngle) * 0.5f : 0.0f;
 		return middle + std::remainder(angle - middle, 2.0f * Pi);
+	}
+
+	Float32 ComputeConeAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b)
+	{
+		// acos는 0과 π 근처에서 정확하지 않다
+		const Vector3 axisA = GetAxisA(_joint, _a);
+		const Vector3 axisB = GetAxisB(_joint, _b);
+		return std::atan2(Vector3::Cross(axisA, axisB).Length(), Vector3::Dot(axisA, axisB));
+	}
+
+	Float32 ComputeSliderDistance(const Joint& _joint, const RigidBody& _a, const RigidBody& _b)
+	{
+		return Vector3::Dot(GetGap(_joint, _a, _b), GetAxisA(_joint, _a));
 	}
 
 	void JointSolver::Clear()
@@ -215,6 +283,8 @@ namespace Lucid
 			Joint& joint = *constraint.joint;
 			const RigidBody& a = *constraint.a;
 			const RigidBody& b = *constraint.b;
+			constraint.linearSoftness = 0.0f;
+			constraint.angularSoftness = 0.0f;
 			constraint.armA = GetArm(a, joint.localAnchorA);
 			constraint.armB = GetArm(b, joint.localAnchorB);
 
@@ -229,9 +299,21 @@ namespace Lucid
 				constraint.linearError = direction * (distance - joint.length);
 				joint.linearImpulse = mass > 0.0f ? direction * Vector3::Dot(joint.linearImpulse, direction) : Vector3();
 			}
+			else if (joint.settings.type == JointType::Slider)
+			{
+				// 축은 A에 붙어서 함께 돈다. A의 팔을 B 쪽 점까지 늘리면 그만큼이 식에 저절로 들어간다
+				const Vector3 axis = GetAxisA(joint, a);
+				constraint.armA += gap;
+				const Matrix3x3 response = ComputePointResponse(a, b, constraint.armA, constraint.armB);
+				constraint.linearSoftness = GetPointSoftness(a, b, response);
+				constraint.linearMass = ComputeSideMass(response, axis, constraint.linearSoftness, joint.linearImpulse);
+				constraint.linearError = gap - axis * Vector3::Dot(gap, axis);
+			}
 			else
 			{
-				constraint.linearMass = ComputePointMass(a, b, constraint.armA, constraint.armB, joint.linearImpulse);
+				const Matrix3x3 response = ComputePointResponse(a, b, constraint.armA, constraint.armB);
+				constraint.linearSoftness = GetPointSoftness(a, b, response);
+				constraint.linearMass = ComputeMass(response, constraint.linearSoftness);
 				constraint.linearError = gap;
 			}
 
@@ -249,7 +331,9 @@ namespace Lucid
 				constraint.massScale = strength * constraint.impulseScale;
 			}
 
-			if (joint.settings.type == JointType::Hinge || joint.settings.type == JointType::Fixed)
+			constraint.axisCount = 0;
+			if (HoldsTurn(joint.settings)
+				|| (joint.settings.type == JointType::Ball && (joint.settings.enableLimit || joint.settings.enableCone)))
 			{
 				PrepareRotation(constraint, _deltaTime);
 			}
@@ -265,23 +349,47 @@ namespace Lucid
 		// 번갈아 풀면 수백 번을 되풀이해도 다 맞지 않으므로, 회전 충격량에 점을 붙들 충격량을 처음부터 묶어서 준다
 		// 스프링은 점을 단단히 붙들지 않으므로 묶지 않는다
 		Matrix3x3 response = a.inverseInertiaWorld + b.inverseInertiaWorld;
+		const bool hasLock = HasLock(a) || HasLock(b);
+		_constraint.holdPoint = Matrix3x3::Zero();
+		Matrix3x3 pointFromTurn = Matrix3x3::Zero();
 		if (!_constraint.isSpring)
 		{
-			const Matrix3x3 pointFromTurn = (a.inverseInertiaWorld * Matrix3x3::CreateSkew(_constraint.armA)
+			pointFromTurn = (a.inverseInertiaWorld * Matrix3x3::CreateSkew(_constraint.armA)
 				+ b.inverseInertiaWorld * Matrix3x3::CreateSkew(_constraint.armB)) * -1.0f;
 			_constraint.holdPoint = pointFromTurn * _constraint.linearMass * -1.0f;
-			response = response + _constraint.holdPoint * pointFromTurn.Transposed();
+			if (!hasLock)
+			{
+				response = response + _constraint.holdPoint * pointFromTurn.Transposed();
+			}
+		}
+		if (hasLock)
+		{
+			// 위와 같은 값이다. 큰 수끼리 빼면 오차가 작은 값을 덮어 음수가 되기도 하므로, 두 바디가 얻는 에너지를 더해서 구한다
+			_constraint.angularSoftness = std::fmax(GetMinTurn(a, b, _constraint.armA, _constraint.armB), GetSize(response) * MinFreedomRatio);
+			const Matrix3x3& hold = _constraint.holdPoint;
+			const Matrix3x3 turnA = Matrix3x3() + hold * Matrix3x3::CreateSkew(_constraint.armA);
+			const Matrix3x3 turnB = Matrix3x3() + hold * Matrix3x3::CreateSkew(_constraint.armB);
+			const Vector3 one(1.0f, 1.0f, 1.0f);
+			response = turnA * a.inverseInertiaWorld * turnA.Transposed() + turnB * b.inverseInertiaWorld * turnB.Transposed()
+				+ hold * Matrix3x3::CreateDiagonal(a.axisInverseMass + b.axisInverseMass + one * _constraint.linearSoftness) * hold.Transposed();
 		}
 
-		if (_constraint.joint->settings.type == JointType::Hinge)
+		const JointType type = _constraint.joint->settings.type;
+		if (type == JointType::Hinge)
 		{
 			PrepareHinge(_constraint, response, _deltaTime);
+			return;
 		}
-		else
+		if (type == JointType::Ball)
 		{
-			_constraint.angularMass = HasLock(a) || HasLock(b)
-				? InvertFree(response, GetMinTurn(a, b, _constraint.armA, _constraint.armB), _constraint.joint->angularImpulse) : response.Inversed();
-			_constraint.angularError = GetTurnVector(GetTurn(*_constraint.joint, a, b));
+			PrepareBallLimits(_constraint, response);
+			return;
+		}
+		_constraint.angularMass = ComputeMass(response, _constraint.angularSoftness);
+		_constraint.angularError = GetTurnVector(GetTurn(*_constraint.joint, a, b));
+		if (type == JointType::Slider)
+		{
+			PrepareSlider(_constraint, pointFromTurn, _deltaTime);
 		}
 	}
 
@@ -292,43 +400,126 @@ namespace Lucid
 		const RigidBody& a = *_constraint.a;
 		const RigidBody& b = *_constraint.b;
 
-		const Vector3 axis = Quaternion::RotateVector(a.orientation, joint.localAxisA);
-		const Vector3 axisB = Quaternion::RotateVector(b.orientation, joint.localAxisB);
-		_constraint.axis = axis;
-		const bool hasLock = HasLock(a) || HasLock(b);
-		const Float32 minTurn = hasLock ? GetMinTurn(a, b, _constraint.armA, _constraint.armB) : 0.0f;
-		if (hasLock)
-		{
-			const Matrix3x3 removeAxis = Matrix3x3() - Outer(axis, axis);
-			_constraint.angularMass = InvertFree(removeAxis * _response * removeAxis, minTurn, joint.angularImpulse);
-		}
-		else
-		{
-			_constraint.angularMass = ComputeSwingMass(_response, axis);
-		}
-		_constraint.angularError = Vector3::Cross(axis, axisB);
-		joint.angularImpulse -= axis * Vector3::Dot(joint.angularImpulse, axis);
+		const Vector3 direction = GetAxisA(joint, a);
+		_constraint.angularMass = ComputeSideMass(_response, direction, _constraint.angularSoftness, joint.angularImpulse);
+		_constraint.angularError = Vector3::Cross(direction, GetAxisB(joint, b));
 
-		const Float32 k = Vector3::Dot(axis * _response, axis);
-		_constraint.axisMass = k > minTurn ? 1.0f / k : 0.0f;
-
-		// 토크가 아니라 이번에 줄 수 있는 충격량으로 막는다. 모터를 줄이거나 끄면 쌓인 값도 바로 줄어든다
-		_constraint.maxMotorImpulse = _constraint.axisMass > 0.0f ? settings.maxMotorTorque * _deltaTime : 0.0f;
-		joint.motorImpulse = std::fmax(-_constraint.maxMotorImpulse, std::fmin(joint.motorImpulse, _constraint.maxMotorImpulse));
-
-		if (settings.enableLimit && _constraint.axisMass > 0.0f)
+		Axis& axis = AddAxis(_constraint, direction, Vector3::Dot(direction * _response, direction),
+			_constraint.angularSoftness, settings.maxMotorTorque * _deltaTime);
+		if (settings.enableLimit)
 		{
-			const Float32 angle = ComputeHingeAngle(joint, a, b);
-			_constraint.limitGaps[0] = angle - settings.lowerAngle;
-			_constraint.limitGaps[1] = settings.upperAngle - angle;
+			const Float32 angle = ComputeTwistAngle(joint, a, b);
+			SetLimit(axis, angle - settings.lowerAngle, settings.upperAngle - angle);
 		}
-		else
+	}
+
+	void JointSolver::PrepareSlider(Constraint& _constraint, const Matrix3x3& _pointFromTurn, Float32 _deltaTime)
+	{
+		Joint& joint = *_constraint.joint;
+		const JointDesc& settings = joint.settings;
+		const RigidBody& a = *_constraint.a;
+		const RigidBody& b = *_constraint.b;
+		const Vector3 direction = GetAxisA(joint, a);
+		const Matrix3x3 response = ComputePointResponse(a, b, _constraint.armA, _constraint.armB);
+
+		// 질량중심에서 벗어난 점을 밀면 옆으로 벌어지고 돌기도 한다. 회전에 점을 묶은 것처럼 그것을 막을 충격량까지 묶어서 준다
+		Vector3 push = direction;
+		Vector3 pushTurn;
+		if (!_constraint.isSpring)
 		{
-			joint.limitImpulses[0] = 0.0f;
-			joint.limitImpulses[1] = 0.0f;
+			push -= direction * response * _constraint.linearMass;
+			pushTurn = push * _pointFromTurn.Transposed() * _constraint.angularMass * -1.0f;
+			push += pushTurn * _constraint.holdPoint;
 		}
-		_constraint.limitCorrections[0] = 0.0f;
-		_constraint.limitCorrections[1] = 0.0f;
+		Float32 inverseMass = Vector3::Dot(push * response + pushTurn * _pointFromTurn, direction);
+		if (_constraint.angularSoftness > 0.0f)
+		{
+			// PrepareRotation과 같은 까닭
+			const Vector3 turnA = pushTurn + Vector3::Cross(_constraint.armA, push);
+			const Vector3 turnB = pushTurn + Vector3::Cross(_constraint.armB, push);
+			const Vector3 side = push - direction;
+			inverseMass = Vector3::Dot(turnA * a.inverseInertiaWorld, turnA) + Vector3::Dot(turnB * b.inverseInertiaWorld, turnB)
+				+ Vector3::Dot(push * (a.axisInverseMass + b.axisInverseMass), push)
+				+ Vector3::Dot(side, side) * _constraint.linearSoftness + Vector3::Dot(pushTurn, pushTurn) * _constraint.angularSoftness;
+		}
+
+		Axis& axis = AddAxis(_constraint, direction, inverseMass, _constraint.linearSoftness, settings.maxMotorForce * _deltaTime);
+		axis.push = push;
+		axis.pushTurn = pushTurn;
+		if (settings.enableLimit)
+		{
+			const Float32 distance = ComputeSliderDistance(joint, a, b);
+			SetLimit(axis, distance - settings.lowerDistance, settings.upperDistance - distance);
+		}
+	}
+
+	// 회전을 axis가 기우는 것과 axis로 비틀리는 것으로 나누어 따로 막는다
+	void JointSolver::PrepareBallLimits(Constraint& _constraint, const Matrix3x3& _response)
+	{
+		Joint& joint = *_constraint.joint;
+		const JointDesc& settings = joint.settings;
+		const RigidBody& a = *_constraint.a;
+		const RigidBody& b = *_constraint.b;
+		const Vector3 axisA = GetAxisA(joint, a);
+		const Vector3 axisB = GetAxisB(joint, b);
+		const Float32 softness = _constraint.angularSoftness;
+
+		// 상대 각속도와 내적하면 비틀리는 빠르기가 되는 벡터. 두 axis의 가운데 방향이고, 많이 기울수록 길다
+		// 반대쪽을 보면 비틀림이 정해지지 않으므로 그 근처에서는 막지 않는다
+		const Float32 bend = 1.0f + Vector3::Dot(axisA, axisB);
+		const bool canTwist = settings.enableLimit && bend > MinBend;
+		const Vector3 twistDirection = canTwist ? (axisA + axisB) / bend : Vector3();
+		Axis& twist = AddAxis(_constraint, twistDirection, Vector3::Dot(twistDirection * _response, twistDirection), softness, 0.0f);
+		if (canTwist)
+		{
+			const Float32 angle = ComputeTwistAngle(joint, a, b);
+			SetLimit(twist, angle - settings.lowerAngle, settings.upperAngle - angle);
+		}
+
+		// 벌어진 쪽으로 더 벌어지는 축. 거의 겹쳐 있거나 정반대면 어느 쪽인지 알 수 없으니 아무 수직인 축이나 쓴다
+		Vector3 coneDirection = Vector3::Cross(axisA, axisB);
+		if (coneDirection.Length() < 1e-5f)
+		{
+			coneDirection = Vector3::Cross(axisA, std::abs(axisA.x) < 0.57f ? Vector3(1.0f, 0.0f, 0.0f) : Vector3(0.0f, 1.0f, 0.0f));
+		}
+		coneDirection.Normalize();
+
+		// 벌어진 쪽이 달라졌으면 지난 충격량도 그만큼만 남긴다
+		joint.axisImpulses[1].limits[1] *= std::fmax(Vector3::Dot(coneDirection, joint.coneAxis), 0.0f);
+		joint.coneAxis = coneDirection;
+		Axis& cone = AddAxis(_constraint, coneDirection, Vector3::Dot(coneDirection * _response, coneDirection), softness, 0.0f);
+		if (settings.enableCone)
+		{
+			SetLimit(cone, NoLimit, settings.coneAngle - ComputeConeAngle(joint, a, b));
+		}
+	}
+
+	JointSolver::Axis& JointSolver::AddAxis(
+		Constraint& _constraint, const Vector3& _direction, Float32 _inverseMass, Float32 _softness, Float32 _maxMotorImpulse)
+	{
+		AxisImpulses& impulses = _constraint.joint->axisImpulses[_constraint.axisCount];
+		Axis& axis = _constraint.axes[_constraint.axisCount++];
+		axis = Axis();
+		axis.direction = _direction;
+		axis.softness = _softness;
+		axis.mass = _inverseMass > 0.0f ? 1.0f / (_inverseMass + _softness) : 0.0f;
+
+		// 힘이 아니라 이번에 줄 수 있는 충격량으로 막는다. 모터를 줄이거나 끄면 쌓인 값도 바로 줄어든다
+		axis.maxMotorImpulse = axis.mass > 0.0f ? _maxMotorImpulse : 0.0f;
+		impulses.motor = std::fmax(-axis.maxMotorImpulse, std::fmin(impulses.motor, axis.maxMotorImpulse));
+		if (axis.mass <= 0.0f)
+		{
+			impulses.limits[0] = 0.0f;
+			impulses.limits[1] = 0.0f;
+		}
+		return axis;
+	}
+
+	void JointSolver::SetLimit(Axis& _axis, Float32 _lowerGap, Float32 _upperGap)
+	{
+		_axis.hasLimit = _axis.mass > 0.0f;
+		_axis.gaps[0] = _lowerGap;
+		_axis.gaps[1] = _upperGap;
 	}
 
 	void JointSolver::WarmStart()
@@ -336,9 +527,14 @@ namespace Lucid
 		for (Constraint& constraint : constraints)
 		{
 			const Joint& joint = *constraint.joint;
-			ApplyImpulse(*constraint.a, *constraint.b, constraint.armA, constraint.armB, joint.linearImpulse);
-			ApplyAngularImpulse(*constraint.a, *constraint.b, joint.angularImpulse
-				+ constraint.axis * (joint.motorImpulse + joint.limitImpulses[0] - joint.limitImpulses[1]));
+			Vector3 impulse = joint.linearImpulse;
+			Vector3 turn = joint.angularImpulse;
+			for (UInt32 i = 0; i < constraint.axisCount; ++i)
+			{
+				(joint.settings.type == JointType::Slider ? impulse : turn) += constraint.axes[i].direction * GetSum(joint.axisImpulses[i]);
+			}
+			ApplyImpulse(*constraint.a, *constraint.b, constraint.armA, constraint.armB, impulse);
+			ApplyAngularImpulse(*constraint.a, *constraint.b, turn);
 		}
 	}
 
@@ -357,18 +553,32 @@ namespace Lucid
 		RigidBody& b = *_constraint.b;
 
 		// 점을 먼저 붙인다. 그 뒤의 회전은 ApplyTurn이 점을 붙들고 하므로 다시 벌어지지 않는다
-		const Vector3 velocity = GetRelativeVelocity(a, b, _constraint.armA, _constraint.armB) + _constraint.linearError * _constraint.errorRate;
+		const Vector3 velocity = GetRelativeVelocity(a, b, _constraint.armA, _constraint.armB) + _constraint.linearError * _constraint.errorRate
+			+ joint.linearImpulse * _constraint.linearSoftness;
 		const Vector3 impulse = velocity * _constraint.linearMass * -_constraint.massScale - joint.linearImpulse * _constraint.impulseScale;
 		joint.linearImpulse += impulse;
 		ApplyImpulse(a, b, _constraint.armA, _constraint.armB, impulse);
 
-		if (joint.settings.type == JointType::Hinge)
+		// Slider의 축은 회전과 점을 모두 붙들고 밀므로 맨 나중에 풀면 다 맞는다
+		if (joint.settings.type == JointType::Slider)
 		{
-			SolveHinge(_constraint);
+			SolveTurn(_constraint);
+			SolveAxes(_constraint);
 		}
-		if (joint.settings.type == JointType::Hinge || joint.settings.type == JointType::Fixed)
+		else
 		{
-			const Vector3 speed = b.angularVelocity - a.angularVelocity + _constraint.angularError * _constraint.errorRate;
+			SolveAxes(_constraint);
+			SolveTurn(_constraint);
+		}
+	}
+
+	void JointSolver::SolveTurn(Constraint& _constraint)
+	{
+		Joint& joint = *_constraint.joint;
+		if (HoldsTurn(joint.settings))
+		{
+			const Vector3 speed = _constraint.b->angularVelocity - _constraint.a->angularVelocity + _constraint.angularError * _constraint.errorRate
+				+ joint.angularImpulse * _constraint.angularSoftness;
 			const Vector3 turn = speed * _constraint.angularMass * -_constraint.massScale - joint.angularImpulse * _constraint.impulseScale;
 			joint.angularImpulse += turn;
 			ApplyTurn(_constraint, turn);
@@ -389,30 +599,62 @@ namespace Lucid
 		ApplyCorrection(*_constraint.a, *_constraint.b, _constraint.armA, _constraint.armB, _impulse * _constraint.holdPoint);
 	}
 
-	void JointSolver::SolveHinge(Constraint& _constraint)
+	void JointSolver::ApplyAxis(Constraint& _constraint, const Axis& _axis, Float32 _impulse)
 	{
 		Joint& joint = *_constraint.joint;
-		RigidBody& a = *_constraint.a;
-		RigidBody& b = *_constraint.b;
-
-		if (_constraint.maxMotorImpulse > 0.0f)
+		if (joint.settings.type != JointType::Slider)
 		{
-			const Float32 speed = Vector3::Dot(b.angularVelocity - a.angularVelocity, _constraint.axis);
-			const Float32 wanted = joint.motorImpulse + (joint.settings.motorSpeed - speed) * _constraint.axisMass;
-			const Float32 total = std::fmax(-_constraint.maxMotorImpulse, std::fmin(wanted, _constraint.maxMotorImpulse));
-			ApplyTurn(_constraint, _constraint.axis * (total - joint.motorImpulse));
-			joint.motorImpulse = total;
+			ApplyTurn(_constraint, _axis.direction * _impulse);
+			return;
 		}
+		joint.linearImpulse += (_axis.push - _axis.direction) * _impulse;
+		joint.angularImpulse += _axis.pushTurn * _impulse;
+		ApplyImpulse(*_constraint.a, *_constraint.b, _constraint.armA, _constraint.armB, _axis.push * _impulse);
+		ApplyAngularImpulse(*_constraint.a, *_constraint.b, _axis.pushTurn * _impulse);
+	}
 
-		// 접촉과 같다. 한계 안쪽으로 밀 수만 있고, 아직 남았으면 이번에 딱 닿을 만큼까지는 다가가도 된다
-		for (int i = 0; joint.settings.enableLimit && i < 2; ++i)
+	void JointSolver::ApplyAxisCorrection(Constraint& _constraint, const Axis& _axis, Float32 _impulse)
+	{
+		if (_constraint.joint->settings.type != JointType::Slider)
 		{
-			const Vector3 inward = _constraint.axis * (i == 0 ? 1.0f : -1.0f);
-			const Float32 speed = Vector3::Dot(b.angularVelocity - a.angularVelocity, inward);
-			const Float32 targetSpeed = -std::fmax(_constraint.limitGaps[i], 0.0f) / deltaTime;
-			const Float32 total = std::fmax(joint.limitImpulses[i] + (targetSpeed - speed) * _constraint.axisMass, 0.0f);
-			ApplyTurn(_constraint, inward * (total - joint.limitImpulses[i]));
-			joint.limitImpulses[i] = total;
+			ApplyTurnCorrection(_constraint, _axis.direction * _impulse);
+			return;
+		}
+		ApplyCorrection(*_constraint.a, *_constraint.b, _constraint.armA, _constraint.armB, _axis.push * _impulse);
+		ApplyAngularCorrection(*_constraint.a, *_constraint.b, _axis.pushTurn * _impulse);
+	}
+
+	void JointSolver::SolveAxes(Constraint& _constraint)
+	{
+		Joint& joint = *_constraint.joint;
+		const RigidBody& a = *_constraint.a;
+		const RigidBody& b = *_constraint.b;
+		const auto getSpeed = [&](const Axis& _axis)
+		{
+			return Vector3::Dot(joint.settings.type == JointType::Slider
+				? GetRelativeVelocity(a, b, _constraint.armA, _constraint.armB) : b.angularVelocity - a.angularVelocity, _axis.direction);
+		};
+		for (UInt32 i = 0; i < _constraint.axisCount; ++i)
+		{
+			const Axis& axis = _constraint.axes[i];
+			AxisImpulses& impulses = joint.axisImpulses[i];
+			if (axis.maxMotorImpulse > 0.0f)
+			{
+				const Float32 wanted = impulses.motor + (joint.settings.motorSpeed - getSpeed(axis) - impulses.motor * axis.softness) * axis.mass;
+				const Float32 total = std::fmax(-axis.maxMotorImpulse, std::fmin(wanted, axis.maxMotorImpulse));
+				ApplyAxis(_constraint, axis, total - impulses.motor);
+				impulses.motor = total;
+			}
+
+			// 접촉과 같다. 한계 안쪽으로 밀 수만 있고, 아직 남았으면 이번에 딱 닿을 만큼까지는 다가가도 된다
+			for (int k = 0; axis.hasLimit && k < 2; ++k)
+			{
+				const Float32 inward = k == 0 ? 1.0f : -1.0f;
+				const Float32 targetSpeed = -std::fmax(axis.gaps[k], 0.0f) / deltaTime;
+				const Float32 total = std::fmax(impulses.limits[k] + (targetSpeed - getSpeed(axis) * inward - impulses.limits[k] * axis.softness) * axis.mass, 0.0f);
+				ApplyAxis(_constraint, axis, (total - impulses.limits[k]) * inward);
+				impulses.limits[k] = total;
+			}
 		}
 	}
 
@@ -429,31 +671,54 @@ namespace Lucid
 
 	void JointSolver::SolveCorrection(Constraint& _constraint)
 	{
-		const JointDesc& settings = _constraint.joint->settings;
 		RigidBody& a = *_constraint.a;
 		RigidBody& b = *_constraint.b;
-
 		if (!_constraint.isSpring)
 		{
 			const Vector3 velocity = GetRelativeCorrection(a, b, _constraint.armA, _constraint.armB);
 			ApplyCorrection(a, b, _constraint.armA, _constraint.armB,
 				(ComputeCorrectionSpeed(_constraint.linearError, deltaTime) - velocity) * _constraint.linearMass);
 		}
-		for (int i = 0; settings.type == JointType::Hinge && settings.enableLimit && i < 2; ++i)
+		if (_constraint.joint->settings.type == JointType::Slider)
 		{
-			const Vector3 inward = _constraint.axis * (i == 0 ? 1.0f : -1.0f);
-			const Float32 speed = Vector3::Dot(b.angularCorrection - a.angularCorrection, inward);
-			// 아직 닿지 않은 쪽은 남은 만큼 다가가도 된다. 0으로 막으면 반대쪽 한계로 되돌아가는 것을 방해한다
-			const Float32 gap = _constraint.limitGaps[i];
-			const Float32 targetSpeed = gap > 0.0f ? -gap / deltaTime : std::fmin(-gap * CorrectionRate / deltaTime, MaxCorrectionSpeed);
-			const Float32 total = std::fmax(_constraint.limitCorrections[i] + (targetSpeed - speed) * _constraint.axisMass, 0.0f);
-			ApplyTurnCorrection(_constraint, inward * (total - _constraint.limitCorrections[i]));
-			_constraint.limitCorrections[i] = total;
+			SolveTurnCorrection(_constraint);
+			SolveAxisCorrections(_constraint);
 		}
-		if (!_constraint.isSpring && (settings.type == JointType::Hinge || settings.type == JointType::Fixed))
+		else
 		{
-			const Vector3 speed = b.angularCorrection - a.angularCorrection;
+			SolveAxisCorrections(_constraint);
+			SolveTurnCorrection(_constraint);
+		}
+	}
+
+	void JointSolver::SolveTurnCorrection(Constraint& _constraint)
+	{
+		if (!_constraint.isSpring && HoldsTurn(_constraint.joint->settings))
+		{
+			const Vector3 speed = _constraint.b->angularCorrection - _constraint.a->angularCorrection;
 			ApplyTurnCorrection(_constraint, (ComputeCorrectionSpeed(_constraint.angularError, deltaTime) - speed) * _constraint.angularMass);
+		}
+	}
+
+	void JointSolver::SolveAxisCorrections(Constraint& _constraint)
+	{
+		const RigidBody& a = *_constraint.a;
+		const RigidBody& b = *_constraint.b;
+		for (UInt32 i = 0; i < _constraint.axisCount; ++i)
+		{
+			Axis& axis = _constraint.axes[i];
+			for (int k = 0; axis.hasLimit && k < 2; ++k)
+			{
+				const Float32 inward = k == 0 ? 1.0f : -1.0f;
+				const Float32 speed = Vector3::Dot(_constraint.joint->settings.type == JointType::Slider
+					? GetRelativeCorrection(a, b, _constraint.armA, _constraint.armB) : b.angularCorrection - a.angularCorrection, axis.direction) * inward;
+				// 아직 닿지 않은 쪽은 남은 만큼 다가가도 된다. 0으로 막으면 반대쪽 한계로 되돌아가는 것을 방해한다
+				const Float32 gap = axis.gaps[k];
+				const Float32 targetSpeed = gap > 0.0f ? -gap / deltaTime : std::fmin(-gap * CorrectionRate / deltaTime, MaxCorrectionSpeed);
+				const Float32 total = std::fmax(axis.corrections[k] + (targetSpeed - speed) * axis.mass, 0.0f);
+				ApplyAxisCorrection(_constraint, axis, (total - axis.corrections[k]) * inward);
+				axis.corrections[k] = total;
+			}
 		}
 	}
 
@@ -461,7 +726,12 @@ namespace Lucid
 	{
 		for (Constraint& constraint : constraints)
 		{
-			constraint.joint->totalLinearImpulse += constraint.joint->linearImpulse;
+			Joint& joint = *constraint.joint;
+			joint.totalLinearImpulse += joint.linearImpulse;
+			if (joint.settings.type == JointType::Slider)
+			{
+				joint.totalLinearImpulse += constraint.axes[0].direction * GetSum(joint.axisImpulses[0]);
+			}
 		}
 	}
 }

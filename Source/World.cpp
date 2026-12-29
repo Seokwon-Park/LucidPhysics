@@ -301,10 +301,12 @@ namespace Lucid
 
 	JointId World::CreateJoint(const JointDesc& _desc)
 	{
-		LUCID_ASSERT(_desc.type != JointType::Hinge || _desc.axis.Length() > 0.0f);
-		LUCID_ASSERT(!_desc.enableLimit
+		LUCID_ASSERT(_desc.type == JointType::Distance || _desc.type == JointType::Fixed || _desc.axis.Length() > 0.0f);
+		LUCID_ASSERT(!_desc.enableLimit || _desc.type == JointType::Slider
 			|| (_desc.lowerAngle <= _desc.upperAngle && _desc.upperAngle - _desc.lowerAngle <= 2.0f * Daydream::Math::PI));
-		LUCID_ASSERT(_desc.maxMotorTorque >= 0.0f && _desc.frequency >= 0.0f && _desc.dampingRatio >= 0.0f);
+		LUCID_ASSERT(!_desc.enableLimit || _desc.type != JointType::Slider || _desc.lowerDistance <= _desc.upperDistance);
+		LUCID_ASSERT(!_desc.enableCone || (_desc.coneAngle >= 0.0f && _desc.coneAngle <= Daydream::Math::PI));
+		LUCID_ASSERT(_desc.maxMotorTorque >= 0.0f && _desc.maxMotorForce >= 0.0f && _desc.frequency >= 0.0f && _desc.dampingRatio >= 0.0f);
 
 		RigidBody& a = state->bodies.Get(_desc.bodyA);
 		RigidBody& b = state->bodies.Get(_desc.bodyB);
@@ -363,7 +365,39 @@ namespace Lucid
 	{
 		const Joint& joint = state->joints.Get(_id);
 		LUCID_ASSERT(joint.settings.type == JointType::Hinge);
-		return ComputeHingeAngle(joint, state->bodies.Get(joint.settings.bodyA), state->bodies.Get(joint.settings.bodyB));
+		return ComputeTwistAngle(joint, state->bodies.Get(joint.settings.bodyA), state->bodies.Get(joint.settings.bodyB));
+	}
+
+	void World::SetSliderMotor(JointId _id, Float32 _speed, Float32 _maxForce)
+	{
+		LUCID_ASSERT(_maxForce >= 0.0f);
+		JointDesc& settings = state->joints.Get(_id).settings;
+		LUCID_ASSERT(settings.type == JointType::Slider);
+		settings.motorSpeed = _speed;
+		settings.maxMotorForce = _maxForce;
+		state->WakeUp(settings.bodyA);
+		state->WakeUp(settings.bodyB);
+	}
+
+	Float32 World::GetSliderDistance(JointId _id) const
+	{
+		const Joint& joint = state->joints.Get(_id);
+		LUCID_ASSERT(joint.settings.type == JointType::Slider);
+		return ComputeSliderDistance(joint, state->bodies.Get(joint.settings.bodyA), state->bodies.Get(joint.settings.bodyB));
+	}
+
+	Float32 World::GetConeAngle(JointId _id) const
+	{
+		const Joint& joint = state->joints.Get(_id);
+		LUCID_ASSERT(joint.settings.type == JointType::Ball);
+		return ComputeConeAngle(joint, state->bodies.Get(joint.settings.bodyA), state->bodies.Get(joint.settings.bodyB));
+	}
+
+	Float32 World::GetTwistAngle(JointId _id) const
+	{
+		const Joint& joint = state->joints.Get(_id);
+		LUCID_ASSERT(joint.settings.type == JointType::Ball);
+		return ComputeTwistAngle(joint, state->bodies.Get(joint.settings.bodyA), state->bodies.Get(joint.settings.bodyB));
 	}
 
 	Vector3 World::GetJointForce(JointId _id) const

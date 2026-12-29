@@ -62,6 +62,7 @@ namespace
 		Vector3 anchorA, anchorB;
 		Vector3 axisA, axisB;
 		Pose relative;
+		bool isSlider = false;
 
 		Link(const World& _world, const JointDesc& _desc)
 			: a(_desc.bodyA), b(_desc.bodyB)
@@ -73,11 +74,14 @@ namespace
 			axisA = Quaternion::RotateVector(poseA.orientation.Conjugate(), _desc.axis.Normalized());
 			axisB = Quaternion::RotateVector(poseB.orientation.Conjugate(), _desc.axis.Normalized());
 			relative = poseA.InverseTransformPose(poseB);
+			isSlider = _desc.type == JointType::Slider;
 		}
 
 		Float32 GetGap(const World& _world) const
 		{
-			return (GetPose(_world, b).TransformPoint(anchorB) - GetPose(_world, a).TransformPoint(anchorA)).Length();
+			const Vector3 gap = GetPose(_world, b).TransformPoint(anchorB) - GetPose(_world, a).TransformPoint(anchorA);
+			const Vector3 axis = Quaternion::RotateVector(_world.GetOrientation(a), axisA);
+			return (isSlider ? gap - axis * Vector3::Dot(gap, axis) : gap).Length();
 		}
 
 		Float32 GetAxisGap(const World& _world) const
@@ -114,14 +118,14 @@ TEST(Joint, StopsOnlyTheForbiddenMotion)
 	constexpr Float32 SmallTime = 0.001f;
 	std::mt19937 random(1);
 	Float32 worstGap = 0.0f, worstTurn = 0.0f, worstMomentum = 0.0f, worstSpin = 0.0f, worstEnergy = 0.0f, freeSpeed = 0.0f;
-	for (int i = 0; i < 400; ++i)
+	for (int i = 0; i < 500; ++i)
 	{
 		WorldDesc settings = NoGravity();
 		settings.substeps = 1;
 		settings.velocityIterations = 3;
 		World world(settings);
-		const JointType type = static_cast<JointType>(i % 4);
-		const bool isHanging = i % 8 >= 4;
+		const JointType type = static_cast<JointType>(i % 5);
+		const bool isHanging = i % 10 >= 5;
 		const BodyId a = AddBody(world, isHanging ? BodyType::Static : BodyType::Dynamic, RandomShape(random, ShapeType::Box),
 			RandomVector(random, -1.0f, 1.0f), RandomRotation(random));
 		const BodyId b = AddBody(world, BodyType::Dynamic, RandomShape(random, ShapeType::Hull),
@@ -169,7 +173,7 @@ TEST(Joint, StopsOnlyTheForbiddenMotion)
 		worstGap = std::fmax(worstGap, std::abs(link.GetGap(world) - length));
 		if (type == JointType::Hinge)
 			worstTurn = std::fmax(worstTurn, link.GetAxisGap(world));
-		if (type == JointType::Fixed)
+		if (type == JointType::Fixed || type == JointType::Slider)
 			worstTurn = std::fmax(worstTurn, link.GetTurnGap(world));
 		if (!isHanging)
 		{
@@ -177,11 +181,11 @@ TEST(Joint, StopsOnlyTheForbiddenMotion)
 			worstSpin = std::fmax(worstSpin, (after.spin - before.spin).Length() / before.spin.Length());
 		}
 		worstEnergy = std::fmax(worstEnergy, after.energy / before.energy);
-		freeSpeed += (spinBefore - (world.GetAngularVelocity(b) - world.GetAngularVelocity(a))).Length() / 400.0f;
+		freeSpeed += (spinBefore - (world.GetAngularVelocity(b) - world.GetAngularVelocity(a))).Length() / 500.0f;
 	}
 	std::printf("    gap %g m, turn %g rad, momentum %g, spin %g, energy %g, spin change %g\n",
 		worstGap, worstTurn, worstMomentum, worstSpin, worstEnergy, freeSpeed);
-	CHECK(worstGap < 5e-5f);
+	CHECK(worstGap < 1e-4f);
 	CHECK(worstTurn < 5e-5f);
 	CHECK(worstMomentum < 1e-3f);
 	CHECK(worstSpin < 1e-3f);
@@ -431,12 +435,17 @@ TEST(Joint, PushedPastLimitComesBackSlowly)
 TEST(Joint, ForceExplainsMotion)
 {
 	// 바디가 받은 운동량은 중력, 밖에서 준 힘, 조인트의 힘을 더한 것과 매 순간 같다
-	for (const JointType type : { JointType::Ball, JointType::Hinge, JointType::Distance, JointType::Fixed })
+	for (const JointType type : { JointType::Ball, JointType::Hinge, JointType::Distance, JointType::Fixed, JointType::Slider })
 	{
 		World world(AlwaysAwake());
 		const BodyId anchor = AddAnchor(world);
 		const BodyId box = AddBody(world, BodyType::Dynamic, Shape::MakeBox(Vector3(0.4f, 0.2f, 0.1f)), Vector3(0.6f, 0.0f, 0.0f));
 		JointDesc desc = MakeDesc(type, anchor, box, Vector3(), Z);
+		desc.enableLimit = type == JointType::Slider;           // 양쪽 끝에 부딪히면서 모터도 돈다
+		desc.lowerDistance = -0.3f;
+		desc.upperDistance = 0.2f;
+		desc.motorSpeed = 1.0f;
+		desc.maxMotorForce = 3000.0f;
 		desc.anchorB = Vector3(0.6f, 0.2f, 0.0f);
 		const JointId joint = world.CreateJoint(desc);
 		const Float32 mass = world.GetMassData(box).mass;

@@ -1,3 +1,5 @@
+#include <random>
+
 #include "TestFramework.h"
 #include "TestHelpers.h"
 
@@ -274,11 +276,11 @@ TEST(AxisLock, JointsHoldWhatCanMove)
 
 TEST(AxisLock, EveryJointSurvivesEveryLock)
 {
-	// 잠금 64가지 × 조인트 4가지. 이은 자리가 맞지 않게 당겨도 숫자가 망가지거나 튕겨 나가지 않는다
+	// 잠금 64가지 × 조인트 5가지. 이은 자리가 맞지 않게 당겨도 숫자가 망가지거나 튕겨 나가지 않는다
 	for (int bits = 0; bits < 64; ++bits)
 	{
 		const auto isOn = [&](int _bit) { return (bits >> _bit & 1) != 0; };
-		for (const JointType type : { JointType::Ball, JointType::Hinge, JointType::Distance, JointType::Fixed })
+		for (const JointType type : { JointType::Ball, JointType::Hinge, JointType::Distance, JointType::Fixed, JointType::Slider })
 		{
 			World world(AlwaysAwake());
 			const BodyId anchor = world.CreateBody(BodyDesc{ .type = BodyType::Kinematic });
@@ -298,6 +300,11 @@ TEST(AxisLock, EveryJointSurvivesEveryLock)
 			joint.enableLimit = true;
 			joint.lowerAngle = -0.5f;
 			joint.upperAngle = 0.5f;
+			joint.lowerDistance = -0.2f;
+			joint.upperDistance = 0.2f;
+			joint.maxMotorForce = 500.0f;
+			joint.enableCone = true;
+			joint.coneAngle = 0.3f;
 			joint.motorSpeed = 2.0f;
 			joint.maxMotorTorque = 50.0f;
 			(void)world.CreateJoint(joint);
@@ -319,6 +326,56 @@ TEST(AxisLock, EveryJointSurvivesEveryLock)
 			CHECK(!isOn(2) || IsNear(center.z, desc.position.z, 1e-5f));
 		}
 	}
+}
+
+TEST(AxisLock, ChainsDoNotExplode)
+{
+	// 축을 아무렇게나 잠근 바디가 섞인 긴 사슬. 거의 못 움직이는 방향이 계속 생겼다 사라진다
+	std::mt19937 random(1);
+	std::uniform_real_distribution<Float32> value(-1.0f, 1.0f);
+	const auto next = [&] { return Vector3(value(random), value(random), value(random)); };
+	Float32 fastest = 0.0f;
+	for (int i = 0; i < 120; ++i)
+	{
+		WorldDesc settings = NoGravity();
+		settings.enableSleep = false;
+		World world(settings);
+		BodyId bodies[6];
+		for (int k = 0; k < 6; ++k)
+		{
+			BodyDesc desc;
+			desc.position = next() * 5.0f;
+			desc.orientation = Quaternion::FromAxisAngle(next(), 3.0f * value(random));
+			desc.linearVelocity = next() * 4.0f;
+			desc.angularVelocity = next() * 4.0f;
+			const UInt32 bits = random() % 3 == 0 ? static_cast<UInt32>(random() % 64) : 0u;
+			desc.linearLock = { (bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0 };
+			desc.angularLock = { (bits & 8) != 0, (bits & 16) != 0, (bits & 32) != 0 };
+			bodies[k] = AddBox(world, desc, Vector3(0.4f, 0.3f, 0.35f));
+			if (k > 0)
+			{
+				JointDesc joint;
+				joint.type = static_cast<JointType>((i + k * (i / 5)) % 5);
+				joint.bodyA = bodies[k - 1];
+				joint.bodyB = bodies[k];
+				joint.anchor = (world.GetPosition(bodies[k - 1]) + desc.position) * 0.5f;
+				joint.anchorB = desc.position;
+				joint.axis = next();
+				(void)world.CreateJoint(joint);
+			}
+		}
+		for (int step = 0; step < 300; ++step)
+		{
+			world.Step(DeltaTime);
+			for (const BodyId body : bodies)
+			{
+				const Float32 speed = world.GetLinearVelocity(body).Length();
+				fastest = std::isfinite(speed) ? std::fmax(fastest, speed) : 1e30f;
+			}
+		}
+	}
+	std::printf("    fastest %g m/s\n", fastest);
+	CHECK(fastest < 100.0f);
 }
 
 TEST(AxisLock, CanChangeWhileRunning)
@@ -373,9 +430,9 @@ TEST(AxisLock, LockedDirectionForgetsImpulse)
 	ceiling.type = BodyType::Static;
 	ceiling.position = Vector3(50.0f, 0.0f, 0.0f);
 	const BodyId anchor = world.CreateBody(ceiling);
-	BodyId hanging[4];
-	JointId joints[4];
-	for (int i = 0; i < 4; ++i)
+	BodyId hanging[5];
+	JointId joints[5];
+	for (int i = 0; i < 5; ++i)
 	{
 		BodyDesc below;
 		below.position = ceiling.position + Vector3(static_cast<Float32>(i) * 3.0f + 0.5f, -2.0f, 0.0f);
@@ -386,7 +443,8 @@ TEST(AxisLock, LockedDirectionForgetsImpulse)
 		joint.bodyB = hanging[i];
 		joint.anchor = below.position + Vector3(0.0f, 1.5f, 0.0f);
 		joint.anchorB = below.position + Vector3(0.0f, 0.5f, 0.0f);
-		joint.axis = Vector3(0.0f, 0.0f, 1.0f);
+		joint.axis = i == 4 ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(0.0f, 0.0f, 1.0f);      // Slider는 한계로 매달려 있다
+		joint.enableLimit = i == 4;
 		joints[i] = world.CreateJoint(joint);
 	}
 	Run(world, 60);
