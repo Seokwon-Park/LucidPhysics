@@ -35,12 +35,15 @@ namespace Lucid
 
 		MassData massData;
 		Float32 inverseMass = 0.0f;
+		Vector3 axisInverseMass;        // 잠근 축은 0, 나머지는 inverseMass
 		Matrix3x3 inverseInertiaLocal = Matrix3x3::Zero();
-		Matrix3x3 inverseInertiaWorld = Matrix3x3::Zero();     // 방향이 바뀔 때마다 다시 계산
+		Matrix3x3 inverseInertiaWorld = Matrix3x3::Zero();     // 방향이 바뀔 때마다 다시 계산. 잠근 축의 행과 열은 0
 
 		Float32 linearDamping = 0.0f;
 		Float32 angularDamping = 0.0f;
 		Float32 gravityScale = 1.0f;
+		AxisLock linearLock;
+		AxisLock angularLock;
 		UInt64 userData = 0;
 		DreamTL::Array<ShapeId> shapes;
 		DreamTL::Array<JointId> joints;
@@ -49,6 +52,11 @@ namespace Lucid
 	[[nodiscard]] Vector3 GetOrigin(const RigidBody& _body);
 	void SetPose(RigidBody& _body, const Vector3& _origin, const Quaternion& _orientation);
 	void SetMass(RigidBody& _body, const MassData& _massData);
+	void UpdateInverseMass(RigidBody& _body);       // type, massData, 잠근 축을 바꾸고 나서 부른다
+
+	[[nodiscard]] bool IsLocked(const AxisLock& _lock);
+	[[nodiscard]] Vector3 RemoveLocked(const AxisLock& _lock, const Vector3& _vector);
+	void StopLockedAxes(RigidBody& _body);          // 잠근 축의 속도를 없앤다
 
 	void IntegrateVelocity(RigidBody& _body, const Vector3& _gravity, Float32 _deltaTime);
 	void IntegratePosition(RigidBody& _body, Float32 _deltaTime);

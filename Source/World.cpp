@@ -26,6 +26,8 @@ namespace Lucid
 		body.linearDamping = _desc.linearDamping;
 		body.angularDamping = _desc.angularDamping;
 		body.gravityScale = _desc.gravityScale;
+		body.linearLock = _desc.linearLock;
+		body.angularLock = _desc.angularLock;
 		body.userData = _desc.userData;
 		if (_desc.type != BodyType::Static)
 		{
@@ -66,6 +68,27 @@ namespace Lucid
 		return state->bodies.GetCount();
 	}
 
+	BodyDesc World::GetBodyDesc(BodyId _id) const
+	{
+		const RigidBody& body = state->bodies.Get(_id);
+		BodyDesc desc;
+		desc.type = body.type;
+		desc.position = GetOrigin(body);
+		desc.orientation = body.orientation;
+		desc.linearVelocity = body.linearVelocity;
+		desc.angularVelocity = body.angularVelocity;
+		desc.linearDamping = body.linearDamping;
+		desc.angularDamping = body.angularDamping;
+		desc.gravityScale = body.gravityScale;
+		desc.linearLock = body.linearLock;
+		desc.angularLock = body.angularLock;
+		desc.allowSleep = body.allowSleep;
+		desc.isBullet = body.isBullet;
+		desc.enableGyroscopic = body.enableGyroscopic;
+		desc.userData = body.userData;
+		return desc;
+	}
+
 	ShapeId World::AddShape(BodyId _id, const ShapeDesc& _desc)
 	{
 		LUCID_ASSERT(_desc.friction >= 0.0f && _desc.restitution >= 0.0f && _desc.restitution <= 1.0f);
@@ -78,7 +101,7 @@ namespace Lucid
 		shape.desc.localPose.orientation.Normalize();
 		const ShapeId id = state->shapes.Add(DreamTL::Move(shape));
 		body.shapes.Add(id);
-		state->broadPhase.Add(id, _id, body.type, AABB{});
+		state->broadPhase.Add(id, _id, body.type, AABB{}, _desc.isSensor);
 		state->WakeUp(_id);
 		state->UpdateMass(body);
 		return id;
@@ -115,6 +138,11 @@ namespace Lucid
 		return state->shapes.Get(_id).desc.shape;
 	}
 
+	const ShapeDesc& World::GetShapeDesc(ShapeId _id) const
+	{
+		return state->shapes.Get(_id).desc;
+	}
+
 	Pose World::GetPose(ShapeId _id) const
 	{
 		return state->shapes.Get(_id).pose;
@@ -128,6 +156,147 @@ namespace Lucid
 	UInt64 World::GetUserData(ShapeId _id) const
 	{
 		return state->shapes.Get(_id).desc.userData;
+	}
+
+	void World::SetGravity(const Vector3& _gravity)
+	{
+		if (state->settings.gravity == _gravity)
+		{
+			return;
+		}
+		state->settings.gravity = _gravity;
+		state->bodies.ForEach([&](BodyId _id, const RigidBody&) { state->WakeUp(_id); });
+	}
+
+	Vector3 World::GetGravity() const
+	{
+		return state->settings.gravity;
+	}
+
+	void World::SetBodyType(BodyId _id, BodyType _type)
+	{
+		RigidBody& body = state->bodies.Get(_id);
+		if (body.type == _type)
+		{
+			return;
+		}
+
+		state->WakeUp(_id);             // Dynamic일 때만 묶음에서 빠질 수 있으므로 먼저 깨운다
+		body.type = _type;
+		body.isAwake = _type == BodyType::Dynamic;
+		body.sleepTime = 0.0f;
+		body.hasMoved = true;
+		body.force = Vector3();         // Dynamic이 아닌 동안 받은 힘이 쌓여 있을 수 있다
+		body.torque = Vector3();
+		if (_type != BodyType::Dynamic)
+		{
+			body.linearVelocity = Vector3();
+			body.angularVelocity = Vector3();
+		}
+		else if (body.massData.mass <= 0.0f)
+		{
+			state->UpdateMass(body);    // Dynamic이 아닐 때 SetMassData로 질량중심만 정했다
+		}
+		UpdateInverseMass(body);
+		StopLockedAxes(body);
+
+		for (const ShapeId id : body.shapes)
+		{
+			const AttachedShape& shape = state->shapes.Get(id);
+			state->broadPhase.Remove(id);
+			state->broadPhase.Add(id, _id, _type, shape.box, shape.desc.isSensor);
+		}
+	}
+
+	void World::SetDamping(BodyId _id, Float32 _linear, Float32 _angular)
+	{
+		LUCID_ASSERT(_linear >= 0.0f && _angular >= 0.0f);
+		RigidBody& body = state->bodies.Get(_id);
+		body.linearDamping = _linear;
+		body.angularDamping = _angular;
+	}
+
+	void World::SetGravityScale(BodyId _id, Float32 _scale)
+	{
+		RigidBody& body = state->bodies.Get(_id);
+		if (body.gravityScale != _scale)
+		{
+			body.gravityScale = _scale;
+			state->WakeUp(_id);
+		}
+	}
+
+	void World::SetAxisLocks(BodyId _id, const AxisLock& _linear, const AxisLock& _angular)
+	{
+		RigidBody& body = state->bodies.Get(_id);
+		if (body.linearLock == _linear && body.angularLock == _angular)
+		{
+			return;
+		}
+		body.linearLock = _linear;
+		body.angularLock = _angular;
+		UpdateInverseMass(body);
+		StopLockedAxes(body);
+		state->WakeUp(_id);
+	}
+
+	void World::SetAllowSleep(BodyId _id, bool _allow)
+	{
+		state->bodies.Get(_id).allowSleep = _allow;
+		if (!_allow)
+		{
+			state->WakeUp(_id);
+		}
+	}
+
+	void World::SetBullet(BodyId _id, bool _isBullet)
+	{
+		state->bodies.Get(_id).isBullet = _isBullet;
+	}
+
+	void World::SetGyroscopic(BodyId _id, bool _enable)
+	{
+		state->bodies.Get(_id).enableGyroscopic = _enable;
+	}
+
+	void World::SetFriction(ShapeId _id, Float32 _friction)
+	{
+		LUCID_ASSERT(_friction >= 0.0f);
+		AttachedShape& shape = state->shapes.Get(_id);
+		if (shape.desc.friction != _friction)
+		{
+			shape.desc.friction = _friction;
+			state->Recheck(shape.body);
+		}
+	}
+
+	void World::SetRestitution(ShapeId _id, Float32 _restitution)
+	{
+		LUCID_ASSERT(_restitution >= 0.0f && _restitution <= 1.0f);
+		state->shapes.Get(_id).desc.restitution = _restitution;
+	}
+
+	void World::SetDensity(ShapeId _id, Float32 _density)
+	{
+		LUCID_ASSERT(_density >= 0.0f);
+		AttachedShape& shape = state->shapes.Get(_id);
+		if (shape.desc.density != _density)
+		{
+			shape.desc.density = _density;
+			state->WakeUp(shape.body);
+			state->UpdateMass(state->bodies.Get(shape.body));
+		}
+	}
+
+	void World::SetFilter(ShapeId _id, UInt32 _categoryBits, UInt32 _maskBits)
+	{
+		ShapeDesc& desc = state->shapes.Get(_id).desc;
+		if (desc.categoryBits != _categoryBits || desc.maskBits != _maskBits)
+		{
+			desc.categoryBits = _categoryBits;
+			desc.maskBits = _maskBits;
+			state->Recheck(state->shapes.Get(_id).body);
+		}
 	}
 
 	JointId World::CreateJoint(const JointDesc& _desc)
@@ -275,6 +444,7 @@ namespace Lucid
 		if (body.type != BodyType::Static)
 		{
 			body.linearVelocity = _velocity;
+			StopLockedAxes(body);
 			state->WakeUp(_id);
 		}
 	}
@@ -285,6 +455,7 @@ namespace Lucid
 		if (body.type != BodyType::Static)
 		{
 			body.angularVelocity = _velocity;
+			StopLockedAxes(body);
 			state->WakeUp(_id);
 		}
 	}
@@ -323,14 +494,14 @@ namespace Lucid
 	{
 		RigidBody& body = state->bodies.Get(_id);
 		state->WakeUp(_id);
-		body.linearVelocity += _impulse * body.inverseMass;
+		body.linearVelocity += _impulse * body.axisInverseMass;
 	}
 
 	void World::ApplyImpulseAt(BodyId _id, const Vector3& _impulse, const Vector3& _worldPoint)
 	{
 		RigidBody& body = state->bodies.Get(_id);
 		state->WakeUp(_id);
-		body.linearVelocity += _impulse * body.inverseMass;
+		body.linearVelocity += _impulse * body.axisInverseMass;
 		body.angularVelocity += Vector3::Cross(_worldPoint - body.centerOfMass, _impulse) * body.inverseInertiaWorld;
 	}
 

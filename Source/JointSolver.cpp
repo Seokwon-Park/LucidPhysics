@@ -30,16 +30,77 @@ namespace Lucid
 			return result;
 		}
 
+		bool HasLock(const RigidBody& _body)
+		{
+			return IsLocked(_body.linearLock) || IsLocked(_body.angularLock);
+		}
+
+		// 축을 잠그면 아무리 밀어도 움직이지 않는 방향이 생겨 역행렬이 없다. 움직일 수 있는 방향만 골라 역수를 구한다
+		// _matrix는 대칭이고, 고유값이 _minimum보다 큰 방향만 남긴다. 버린 방향으로 쌓인 충격량도 지운다
+		Matrix3x3 InvertFree(Matrix3x3 _matrix, Float32 _minimum, Vector3& _impulse)
+		{
+			// 야코비 회전. 대각선 밖의 가장 큰 값을 하나씩 지운다. 3x3은 몇 번이면 끝난다. axes의 행이 고유벡터다
+			Matrix3x3 axes;
+			for (int i = 0; i < 16; ++i)
+			{
+				int p = 0;
+				int q = 1;
+				if (std::abs(_matrix[0][2]) > std::abs(_matrix[p][q])) { p = 0; q = 2; }
+				if (std::abs(_matrix[1][2]) > std::abs(_matrix[p][q])) { p = 1; q = 2; }
+				const Float32 size = std::abs(_matrix[0][0]) + std::abs(_matrix[1][1]) + std::abs(_matrix[2][2]);
+				if (std::abs(_matrix[p][q]) <= size * std::numeric_limits<Float32>::epsilon())
+				{
+					break;
+				}
+				const Float32 angle = 0.5f * std::atan2(2.0f * _matrix[p][q], _matrix[p][p] - _matrix[q][q]);
+				Matrix3x3 rotation;
+				rotation[p][p] = rotation[q][q] = std::cos(angle);
+				rotation[p][q] = std::sin(angle);
+				rotation[q][p] = -rotation[p][q];
+				_matrix = rotation * _matrix * rotation.Transposed();
+				axes = rotation * axes;
+			}
+
+			Matrix3x3 result = Matrix3x3::Zero();
+			Vector3 kept;
+			for (int i = 0; i < 3; ++i)
+			{
+				if (_matrix[i][i] > _minimum)
+				{
+					const Vector3 axis(axes[i][0], axes[i][1], axes[i][2]);
+					result = result + Outer(axis, axis) * (1.0f / _matrix[i][i]);
+					kept += axis * Vector3::Dot(_impulse, axis);
+				}
+			}
+			_impulse = kept;
+			return result;
+		}
+
+		// 회전의 MinLinearFreedom. 충격량이 이보다 덜 먹히는 방향은 풀지 않는다. 억지로 풀면 다른 축으로 아주 빠르게 돈다
+		// 잠그지 않은 바디를 이은 점에 매달고 가장 돌리기 힘든 축으로 돌릴 때와 견준다
+		Float32 GetMinTurn(const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB)
+		{
+			constexpr Float32 MinAngularFreedom = 0.01f;
+			const auto getTurn = [](const RigidBody& _body, const Vector3& _arm)
+			{
+				const Matrix3x3& inertia = _body.massData.inertia;
+				const Float32 most = inertia[0][0] + inertia[1][1] + inertia[2][2] + Vector3::Dot(_arm, _arm) * _body.massData.mass;
+				return _body.type == BodyType::Dynamic && most > 0.0f ? 1.0f / most : 0.0f;
+			};
+			return (getTurn(_a, _armA) + getTurn(_b, _armB)) * MinAngularFreedom;
+		}
+
 		// 이은 점의 상대 속도를 세 방향 모두 없애는 질량
-		Matrix3x3 ComputePointMass(const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB)
+		Matrix3x3 ComputePointMass(
+			const RigidBody& _a, const RigidBody& _b, const Vector3& _armA, const Vector3& _armB, Vector3& _impulse)
 		{
 			// 충격량 → 회전 → 그 점의 속도. x * Skew(arm) == arm × x이므로 두 번째 외적에서 부호가 뒤집힌다
 			const Matrix3x3 skewA = Matrix3x3::CreateSkew(_armA);
 			const Matrix3x3 skewB = Matrix3x3::CreateSkew(_armB);
-			const Float32 inverseMass = _a.inverseMass + _b.inverseMass;
-			const Matrix3x3 k = Matrix3x3::CreateDiagonal(Vector3(inverseMass, inverseMass, inverseMass))
+			const Matrix3x3 k = Matrix3x3::CreateDiagonal(_a.axisInverseMass + _b.axisInverseMass)
 				- skewA * _a.inverseInertiaWorld * skewA - skewB * _b.inverseInertiaWorld * skewB;
-			return k.Inversed();
+			return HasLock(_a) || HasLock(_b)
+				? InvertFree(k, (_a.inverseMass + _b.inverseMass) * MinLinearFreedom, _impulse) : k.Inversed();
 		}
 
 		// _axis에 수직인 회전만 없애는 질량. _response는 회전 충격량을 상대 각속도로 바꾸는 행렬이다.
@@ -110,6 +171,16 @@ namespace Lucid
 		return joint;
 	}
 
+	void ClearImpulses(Joint& _joint)
+	{
+		_joint.linearImpulse = Vector3();
+		_joint.angularImpulse = Vector3();
+		_joint.motorImpulse = 0.0f;
+		_joint.limitImpulses[0] = 0.0f;
+		_joint.limitImpulses[1] = 0.0f;
+		_joint.totalLinearImpulse = Vector3();
+	}
+
 	Float32 ComputeHingeAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b)
 	{
 		const Quaternion turn = GetTurn(_joint, _a, _b);
@@ -153,14 +224,14 @@ namespace Lucid
 				// 두 점을 잇는 방향만 막는다. 방향이 달라졌으므로 지난 충격량도 그쪽만 남긴다
 				const Float32 distance = gap.Length();
 				const Vector3 direction = distance > 0.0f ? gap / distance : Vector3(0.0f, 1.0f, 0.0f);
-				constraint.linearMass = Outer(direction, direction)
-					* ComputeMassAlong(a, b, constraint.armA, constraint.armB, direction);
+				const Float32 mass = ComputeMassAlong(a, b, constraint.armA, constraint.armB, direction);
+				constraint.linearMass = Outer(direction, direction) * mass;
 				constraint.linearError = direction * (distance - joint.length);
-				joint.linearImpulse = direction * Vector3::Dot(joint.linearImpulse, direction);
+				joint.linearImpulse = mass > 0.0f ? direction * Vector3::Dot(joint.linearImpulse, direction) : Vector3();
 			}
 			else
 			{
-				constraint.linearMass = ComputePointMass(a, b, constraint.armA, constraint.armB);
+				constraint.linearMass = ComputePointMass(a, b, constraint.armA, constraint.armB, joint.linearImpulse);
 				constraint.linearError = gap;
 			}
 
@@ -208,7 +279,8 @@ namespace Lucid
 		}
 		else
 		{
-			_constraint.angularMass = response.Inversed();
+			_constraint.angularMass = HasLock(a) || HasLock(b)
+				? InvertFree(response, GetMinTurn(a, b, _constraint.armA, _constraint.armB), _constraint.joint->angularImpulse) : response.Inversed();
 			_constraint.angularError = GetTurnVector(GetTurn(*_constraint.joint, a, b));
 		}
 	}
@@ -223,18 +295,28 @@ namespace Lucid
 		const Vector3 axis = Quaternion::RotateVector(a.orientation, joint.localAxisA);
 		const Vector3 axisB = Quaternion::RotateVector(b.orientation, joint.localAxisB);
 		_constraint.axis = axis;
-		_constraint.angularMass = ComputeSwingMass(_response, axis);
+		const bool hasLock = HasLock(a) || HasLock(b);
+		const Float32 minTurn = hasLock ? GetMinTurn(a, b, _constraint.armA, _constraint.armB) : 0.0f;
+		if (hasLock)
+		{
+			const Matrix3x3 removeAxis = Matrix3x3() - Outer(axis, axis);
+			_constraint.angularMass = InvertFree(removeAxis * _response * removeAxis, minTurn, joint.angularImpulse);
+		}
+		else
+		{
+			_constraint.angularMass = ComputeSwingMass(_response, axis);
+		}
 		_constraint.angularError = Vector3::Cross(axis, axisB);
 		joint.angularImpulse -= axis * Vector3::Dot(joint.angularImpulse, axis);
 
 		const Float32 k = Vector3::Dot(axis * _response, axis);
-		_constraint.axisMass = k > 0.0f ? 1.0f / k : 0.0f;
+		_constraint.axisMass = k > minTurn ? 1.0f / k : 0.0f;
 
 		// 토크가 아니라 이번에 줄 수 있는 충격량으로 막는다. 모터를 줄이거나 끄면 쌓인 값도 바로 줄어든다
-		_constraint.maxMotorImpulse = settings.maxMotorTorque * _deltaTime;
+		_constraint.maxMotorImpulse = _constraint.axisMass > 0.0f ? settings.maxMotorTorque * _deltaTime : 0.0f;
 		joint.motorImpulse = std::fmax(-_constraint.maxMotorImpulse, std::fmin(joint.motorImpulse, _constraint.maxMotorImpulse));
 
-		if (settings.enableLimit)
+		if (settings.enableLimit && _constraint.axisMass > 0.0f)
 		{
 			const Float32 angle = ComputeHingeAngle(joint, a, b);
 			_constraint.limitGaps[0] = angle - settings.lowerAngle;

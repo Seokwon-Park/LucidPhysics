@@ -211,7 +211,7 @@ TEST(ContactEvent, SensorKeepsSleepingBody)
 	const Added ball = Add(world, BodyType::Dynamic, Vector3(0.0f, 0.5f, 0.0f), MakeBall());
 	auto events = CollectEvents(world, 120);
 	CHECK(!world.IsAwake(ball.body));
-	CHECK(events.Size() == 2);              // 바닥과 Begin, 센서와 SensorBegin
+	CHECK(events.Size() == 3);              // 공이 바닥과 Begin, 공과 바닥이 센서와 SensorBegin
 
 	world.SetLinearVelocity(sensor.body, Vector3(2.0f, 0.0f, 0.0f));
 	events = CollectEvents(world, 120);
@@ -254,4 +254,87 @@ TEST(ContactEvent, FilterDecidesWhoCollides)
 		CHECK(CollectEvents(world, 120).Size() == (lands ? 1u : 0u));
 		CHECK((world.GetPosition(ball.body).y > 0.4f) == lands);
 	}
+}
+
+TEST(ContactEvent, SensorPairsByBodyType)
+{
+	// 센서가 붙은 바디와 들어오는 바디. 둘 다 Static일 때만 모른다
+	for (const BodyType sensorType : { BodyType::Static, BodyType::Kinematic, BodyType::Dynamic })
+	{
+		for (const BodyType otherType : { BodyType::Static, BodyType::Kinematic, BodyType::Dynamic })
+		{
+			for (const bool isSensorFirst : { true, false })
+			{
+				WorldDesc desc;
+				desc.gravity = Vector3();
+				World world(desc);
+				ShapeDesc sensorShape = MakeBox(Vector3(1.0f, 1.0f, 1.0f));
+				sensorShape.isSensor = true;
+				Added sensor, other;
+				if (isSensorFirst)
+					sensor = Add(world, sensorType, Vector3(), sensorShape);
+				other = Add(world, otherType, Vector3(5.0f, 0.0f, 0.0f), MakeBall());
+				if (!isSensorFirst)
+					sensor = Add(world, sensorType, Vector3(), sensorShape);
+				CHECK(CollectEvents(world, 3).IsEmpty());
+
+				const bool isSeen = sensorType != BodyType::Static || otherType != BodyType::Static;
+				world.SetTransform(other.body, Vector3(1.2f, 0.0f, 0.0f), Quaternion());
+				auto events = CollectEvents(world, 3);
+				REQUIRE(events.Size() == (isSeen ? 1u : 0u));
+				if (isSeen)
+					CHECK(events[0].type == ContactEventType::SensorBegin && events[0].shapeA == sensor.shape && events[0].shapeB == other.shape);
+				world.SetTransform(sensor.body, Vector3(-5.0f, 0.0f, 0.0f), Quaternion());
+				events = CollectEvents(world, 3);
+				REQUIRE(events.Size() == (isSeen ? 1u : 0u));
+				if (isSeen)
+					CHECK(events[0].type == ContactEventType::SensorEnd);
+			}
+		}
+	}
+}
+
+TEST(ContactEvent, KinematicWalksThroughTrigger)
+{
+	// 속도로 움직이는 캐릭터가 구역에 들어갔다가 나온다. 바닥, 벽과는 여전히 아무 일도 없다
+	World world;
+	(void)AddFloor(world);
+	(void)Add(world, BodyType::Static, Vector3(2.0f, 1.0f, 0.0f), MakeBox(Vector3(0.1f, 1.0f, 1.0f)));
+	ShapeDesc sensorShape = MakeBox(Vector3(1.0f, 1.0f, 1.0f));
+	sensorShape.isSensor = true;
+	const Added trigger = Add(world, BodyType::Static, Vector3(0.0f, 1.0f, 0.0f), sensorShape);
+	const Added player = Add(world, BodyType::Kinematic, Vector3(-4.0f, 0.4f, 0.0f), MakeBall());
+	world.SetLinearVelocity(player.body, Vector3(2.0f, 0.0f, 0.0f));
+	const auto events = CollectEvents(world, 240);
+	REQUIRE(events.Size() == 2);
+	CHECK(events[0].type == ContactEventType::SensorBegin && events[0].bodyA == trigger.body && events[0].bodyB == player.body);
+	CHECK(events[1].type == ContactEventType::SensorEnd);
+	CHECK(world.GetContacts().IsEmpty());
+}
+
+TEST(ContactEvent, SensorFollowsBodyTypeAndFilter)
+{
+	World world;
+	ShapeDesc sensorShape = MakeBox(Vector3(1.0f, 1.0f, 1.0f));
+	sensorShape.isSensor = true;
+	const Added trigger = Add(world, BodyType::Static, Vector3(), sensorShape);
+	const Added player = Add(world, BodyType::Kinematic, Vector3(), MakeBall());
+	CHECK(CollectEvents(world, 3).Size() == 1);
+
+	const auto expect = [&](ContactEventType _type)
+	{
+		const auto events = CollectEvents(world, 3);
+		REQUIRE(events.Size() == 1);
+		CHECK(events[0].type == _type);
+	};
+	world.SetBodyType(player.body, BodyType::Static);
+	expect(ContactEventType::SensorEnd);
+	world.SetBodyType(player.body, BodyType::Kinematic);
+	expect(ContactEventType::SensorBegin);
+	world.SetBodyType(trigger.body, BodyType::Kinematic);       // 여전히 겹쳐 있으므로 알릴 것이 없다
+	CHECK(CollectEvents(world, 3).IsEmpty());
+	world.SetFilter(trigger.shape, 1, 0);
+	expect(ContactEventType::SensorEnd);
+	world.SetFilter(trigger.shape, 1, ~0u);
+	expect(ContactEventType::SensorBegin);
 }

@@ -27,6 +27,7 @@ namespace Lucid
 	};
 
 	[[nodiscard]] Joint MakeJoint(const JointDesc& _desc, const RigidBody& _a, const RigidBody& _b);
+	void ClearImpulses(Joint& _joint);
 
 	// 만들 때의 자세에서 axis로 얼마나 돌았는지. 한계가 있으면 그 가운데에서 ±π, 없으면 0에서 ±π 안의 값이다
 	[[nodiscard]] Float32 ComputeHingeAngle(const Joint& _joint, const RigidBody& _a, const RigidBody& _b);

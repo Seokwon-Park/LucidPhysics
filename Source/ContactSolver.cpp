@@ -187,6 +187,13 @@ namespace Lucid
 		{
 			_point.tangentMass[k] = ComputeMassAlong(a, b, _point.armA, _point.armB, _constraint.tangents[k]);
 		}
+
+		// 축을 잠가서 이제 풀 수 없는 방향이면 지난 충격량이 줄지 않고 계속 남는다
+		_point.normalImpulse = _point.normalMass > 0.0f ? _point.normalImpulse : 0.0f;
+		for (int k = 0; k < 2; ++k)
+		{
+			_point.tangentImpulse[k] = _point.tangentMass[k] > 0.0f ? _point.tangentImpulse[k] : 0.0f;
+		}
 	}
 
 	void ContactSolver::SolveVelocity(Constraint& _constraint)

@@ -18,6 +18,16 @@ namespace Lucid
 		Dynamic,        // 힘과 중력을 받는다
 	};
 
+	// 월드의 축마다 true면 잠근다
+	struct AxisLock
+	{
+		bool x = false;
+		bool y = false;
+		bool z = false;
+
+		bool operator==(const AxisLock&) const = default;
+	};
+
 	struct BodyDesc
 	{
 		BodyType type = BodyType::Dynamic;
@@ -28,9 +38,16 @@ namespace Lucid
 		Float32 linearDamping = 0.0f;           // 1초에 줄어드는 정도. 0이면 줄지 않는다
 		Float32 angularDamping = 0.05f;
 		Float32 gravityScale = 1.0f;
+
+		// Dynamic만. 무엇에 밀려도 잠근 축으로는 움직이거나 돌지 않는다. SetTransform은 막지 않는다
+		// 캐릭터가 넘어지지 않게 하려면 회전 x와 z를, 옆에서 보는 게임이면 이동 z와 회전 x, y를 잠근다
+		// 회전을 한 축만 잠그면 나머지 두 축으로 번갈아 돌아서 결국 그쪽으로도 기울 수 있다
+		AxisLock linearLock;                    // 질량중심의 이동
+		AxisLock angularLock;
+
 		bool allowSleep = true;                 // false면 닿거나 이어진 바디들도 함께 깨어 있는다
 		bool isBullet = false;                  // 빨라도 Static은 원래 뚫지 않는다. true면 움직이는 바디도 뚫지 않는다
-		bool enableGyroscopic = false;          // 길쭉하거나 납작한 물체가 돌다가 뒤집히는 움직임까지 계산한다
+		bool enableGyroscopic = false;          // 길쭉하거나 납작한 물체가 돌다가 뒤집히는 움직임까지 계산한다. 회전을 잠그면 쓰지 않는다
 		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다. 엔진이 엔티티 번호 등을 넣는다
 	};
 
@@ -47,7 +64,7 @@ namespace Lucid
 		UInt32 maskBits = ~0u;
 
 		// 밀지 않고 겹친 것만 알려 준다 (GetContactEvents). 바디의 질량에 더하지 않는다
-		// 센서끼리는 찾지 않고, 둘 중 하나는 Dynamic에 붙어 있어야 한다. 한 Step에 지나쳐 버린 것은 놓친다
+		// 센서끼리와 둘 다 Static인 것은 찾지 않는다. 한 Step에 지나쳐 버린 것은 놓친다
 		bool isSensor = false;
 		UInt64 userData = 0;                    // LucidPhysics는 읽지 않는다
 	};
@@ -85,6 +102,7 @@ namespace Lucid
 		bool DestroyBody(BodyId _id);           // 붙은 모양과 조인트도 지운다. 이미 지워졌거나 없는 번호면 아무것도 하지 않고 false
 		[[nodiscard]] bool IsValid(BodyId _id) const;
 		[[nodiscard]] UInt32 GetBodyCount() const;
+		[[nodiscard]] BodyDesc GetBodyDesc(BodyId _id) const;           // 지금 값으로 채운 것
 
 		// 붙이거나 뗄 때마다 바디의 질량을 남은 모양들의 합으로 다시 계산한다
 		[[nodiscard]] ShapeId AddShape(BodyId _id, const ShapeDesc& _desc);
@@ -93,9 +111,31 @@ namespace Lucid
 
 		[[nodiscard]] BodyId GetBody(ShapeId _id) const;
 		[[nodiscard]] const Shape& GetShape(ShapeId _id) const;         // 다음에 모양을 붙이거나 뗄 때까지만 유효하다
+		[[nodiscard]] const ShapeDesc& GetShapeDesc(ShapeId _id) const;         // 위와 같다
 		[[nodiscard]] Pose GetPose(ShapeId _id) const;                  // 월드 좌표
 		[[nodiscard]] AABB GetAABB(ShapeId _id) const;
 		[[nodiscard]] UInt64 GetUserData(ShapeId _id) const;
+
+		// 만든 뒤에 바꾼다. 값이 달라져서 다시 움직일 수 있으면 잠든 바디도 깨운다
+		// 모양의 크기나 자리, 센서인지를 바꾸려면 떼고 새로 붙인다
+
+		void SetGravity(const Vector3& _gravity);
+		[[nodiscard]] Vector3 GetGravity() const;
+
+		// 조인트는 그대로 남는다. 이은 바디가 둘 다 Dynamic이 아닌 동안만 쉰다
+		// Kinematic이나 Static이 되면 멈춘다. 그러지 않으면 떨어지던 속도로 끝없이 간다
+		void SetBodyType(BodyId _id, BodyType _type);
+		void SetDamping(BodyId _id, Float32 _linear, Float32 _angular);
+		void SetGravityScale(BodyId _id, Float32 _scale);
+		void SetAxisLocks(BodyId _id, const AxisLock& _linear, const AxisLock& _angular);
+		void SetAllowSleep(BodyId _id, bool _allow);
+		void SetBullet(BodyId _id, bool _isBullet);
+		void SetGyroscopic(BodyId _id, bool _enable);
+
+		void SetFriction(ShapeId _id, Float32 _friction);
+		void SetRestitution(ShapeId _id, Float32 _restitution);
+		void SetDensity(ShapeId _id, Float32 _density);                 // 바디의 질량을 모양들의 합으로 다시 계산한다
+		void SetFilter(ShapeId _id, UInt32 _categoryBits, UInt32 _maskBits);
 
 		// 두 바디가 같거나 둘 다 Dynamic이 아니면 만들지 않고 비어 있는 번호를 돌려준다
 		[[nodiscard]] JointId CreateJoint(const JointDesc& _desc);

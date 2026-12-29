@@ -205,6 +205,13 @@ namespace Lucid
 		} while (current != _id);
 	}
 
+	// Dynamic이 아닌 것은 옮겨진 것으로 해 두면 닿은 바디가 깨어난다
+	void World::State::Recheck(BodyId _id)
+	{
+		WakeUp(_id);
+		bodies.Get(_id).hasMoved = true;
+	}
+
 	void World::State::ActivateBodies()
 	{
 		bodies.ForEach([&](BodyId, RigidBody& _body)
@@ -368,9 +375,15 @@ namespace Lucid
 		jointSolver.Clear();
 		joints.ForEach([&](JointId, Joint& _joint)
 		{
-			if (IsAnyActive(_joint.settings.bodyA, _joint.settings.bodyB))
+			RigidBody& a = bodies.Get(_joint.settings.bodyA);
+			RigidBody& b = bodies.Get(_joint.settings.bodyB);
+			if (a.type != BodyType::Dynamic && b.type != BodyType::Dynamic)
 			{
-				jointSolver.Add(_joint, bodies.Get(_joint.settings.bodyA), bodies.Get(_joint.settings.bodyB));
+				ClearImpulses(_joint);          // 만든 뒤에 바디 종류를 바꾼 것이다
+			}
+			else if (a.isActive || b.isActive)
+			{
+				jointSolver.Add(_joint, a, b);
 			}
 		});
 
@@ -530,10 +543,11 @@ namespace Lucid
 		if (earliest < 1.0f || deepest > 0.0f)
 		{
 			const Pose pose = sweep.GetPose(earliest);
-			SetPose(_body, pose.position - deepestNormal * (deepest * earliest), pose.orientation);
+			SetPose(_body, pose.position - RemoveLocked(_body.linearLock, deepestNormal * (deepest * earliest)), pose.orientation);
 
 			// 이쪽은 접촉이 막지 못한 것이다. 들어가는 속도를 남겨 두면 갇힌 채로 끝없이 빨라진다
 			_body.linearVelocity -= deepestNormal * std::fmax(Vector3::Dot(_body.linearVelocity, deepestNormal), 0.0f);
+			StopLockedAxes(_body);
 		}
 	}
 

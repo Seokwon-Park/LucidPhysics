@@ -52,6 +52,7 @@ namespace Lucid
 		void ChangeMass(RigidBody& _body, const MassData& _massData);
 		void DetachShape(ShapeId _id);                  // 바디의 모양 목록에서 빼는 것은 부르는 쪽이 한다
 		void WakeUp(BodyId _id);
+		void Recheck(BodyId _id);                       // 닿은 것이 자고 있어도 다음 Step에 다시 본다
 
 	private:
 		void ActivateBodies();

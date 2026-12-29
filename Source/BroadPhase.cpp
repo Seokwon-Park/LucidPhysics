@@ -37,7 +37,7 @@ namespace Lucid
 		}
 	}
 
-	void BroadPhase::Add(ShapeId _id, BodyId _body, BodyType _type, const AABB& _box)
+	void BroadPhase::Add(ShapeId _id, BodyId _body, BodyType _type, const AABB& _box, bool _isSensor)
 	{
 		if (_id.index >= proxies.Size())
 		{
@@ -48,6 +48,7 @@ namespace Lucid
 		proxy.id = _id;
 		proxy.body = _body;
 		proxy.type = _type;
+		proxy.isSensor = _isSensor;
 		proxy.leaf = GetTree(proxy).Add(Expand(MakeSafe(_box), reach + Margin), _id.index);
 		Touch(_id.index);
 	}
@@ -131,6 +132,19 @@ namespace Lucid
 		return pairs;
 	}
 
+	bool BroadPhase::CanPair(const Proxy& _a, const Proxy& _b)
+	{
+		if (_a.body == _b.body)
+		{
+			return false;
+		}
+		if (_a.type == BodyType::Dynamic || _b.type == BodyType::Dynamic)
+		{
+			return true;
+		}
+		return _a.isSensor != _b.isSensor;      // Static끼리는 FindPairs가 찾지 않는다
+	}
+
 	void BroadPhase::Touch(UInt32 _index)
 	{
 		if (!proxies[_index].isTouched)
@@ -148,8 +162,7 @@ namespace Lucid
 		{
 			// 둘 다 바뀌었으면 서로를 찾는다. 번호가 작은 쪽이 찾았을 때만 넣는다
 			const Proxy& other = proxies[_otherIndex];
-			if (other.body == proxy.body || (other.isTouched && _otherIndex < _index)
-				|| (proxy.type != BodyType::Dynamic && other.type != BodyType::Dynamic))
+			if ((other.isTouched && _otherIndex < _index) || !CanPair(proxy, other))
 			{
 				return;
 			}
@@ -157,7 +170,7 @@ namespace Lucid
 		};
 
 		movingTree.Query(box, addPair);
-		if (proxy.type == BodyType::Dynamic)
+		if (proxy.type != BodyType::Static)
 		{
 			staticTree.Query(box, addPair);
 		}
